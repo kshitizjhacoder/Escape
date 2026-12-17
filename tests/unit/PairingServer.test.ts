@@ -268,3 +268,74 @@ describe("phone-link server", () => {
     expect(seenByOther).toBe(true);
   });
 });
+
+describe("driving input through the server", () => {
+  async function pairedPair(): Promise<{ host: Client; phone: Client }> {
+    const h = await start();
+    const host = await connect(h, "host");
+    const { code } = await host.next("pairing");
+    const phone = await connect(h, "controller");
+    phone.send({ type: "pair", code });
+    await phone.next("paired");
+    await host.next("controller-connected");
+    return { host, phone };
+  }
+  const drive = (seq: number, fields: Record<string, unknown> = {}) => ({
+    type: "input",
+    seq,
+    steering: 0,
+    throttle: 0,
+    brake: 0,
+    handbrake: false,
+    ...fields,
+  });
+
+  it("passes the phone's controls to the game page, clamped", async () => {
+    const { host, phone } = await pairedPair();
+    phone.send(drive(1, { steering: -0.6, throttle: 5 }));
+    expect(await host.next("input")).toEqual({ type: "input", steering: -0.6, throttle: 1, brake: 0, handbrake: false });
+  });
+
+  it("drops stale and repeated messages (sequence number not higher than the last)", async () => {
+    const { host, phone } = await pairedPair();
+    phone.send(drive(5, { steering: 0.5 }));
+    phone.send(drive(4, { steering: -1 })); // older: dropped
+    phone.send(drive(5, { steering: -1 })); // repeat: dropped
+    phone.send(drive(6, { steering: 0.7 }));
+    expect((await host.next("input")).steering).toBe(0.5);
+    expect((await host.next("input")).steering).toBe(0.7);
+    await new Promise((r) => setTimeout(r, 100));
+    expect(host.messages.filter((m) => m.type === "input")).toEqual([]);
+  });
+
+  it("drops malformed messages from a paired phone without dropping the phone", async () => {
+    const { host, phone } = await pairedPair();
+    phone.send("{bad json");
+    phone.send({ type: "input", seq: 1, steering: "left", throttle: 0, brake: 0, handbrake: false });
+    phone.send({ type: "pair", code: "123456" });
+    phone.send(drive(2, { throttle: 1 }));
+    expect(await host.next("input")).toMatchObject({ throttle: 1 });
+    expect(phone.closeCode).toBeNull();
+  });
+
+  it("ignores driving input from a phone that has not paired", async () => {
+    const h = await start();
+    const host = await connect(h, "host");
+    await host.next("pairing");
+    const phone = await connect(h, "controller");
+    phone.send(drive(1, { throttle: 1 }));
+    await new Promise((r) => setTimeout(r, 150));
+    expect(host.messages.filter((m) => m.type === "input")).toEqual([]);
+    expect(phone.closeCode).toBeNull();
+  });
+
+  it("limits a flooding phone to about one second's worth of messages", async () => {
+    const { host, phone } = await pairedPair();
+    for (let seq = 1; seq <= 300; seq += 1) phone.send(drive(seq, { steering: (seq % 2) * 0.1 }));
+    await new Promise((r) => setTimeout(r, 400));
+    const received = host.messages.filter((m) => m.type === "input").length;
+    expect(received).toBeGreaterThan(30);
+    // 60 burst + refill during the ~0.4 s window; far fewer than the 300 sent.
+    expect(received).toBeLessThan(120);
+  });
+});

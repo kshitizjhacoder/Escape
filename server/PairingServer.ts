@@ -5,6 +5,7 @@ import { WebSocket, WebSocketServer } from "ws";
 import {
   CLOSE,
   controllerUrlFor,
+  INPUT,
   PAIRING,
   parseControllerMessage,
   PHONE_LINK_PATH,
@@ -14,6 +15,7 @@ import {
   WIFI_REFUSAL_MESSAGE,
 } from "../src/net/protocol";
 import { isSameNetwork, isThisComputer, type LanAddress, normalizeAddress } from "./network";
+import { RateLimiter } from "./RateLimiter";
 import { type PairResult, SessionRegistry } from "./SessionRegistry";
 
 export interface PairingServerOptions {
@@ -27,6 +29,8 @@ export interface PairingServerOptions {
   readonly clientAddress?: (request: IncomingMessage) => string;
   /** How often to check for expired codes, in milliseconds. */
   readonly tickMs?: number;
+  /** Clock for the message rate limit. Tests pass a fake one. */
+  readonly now?: () => number;
   readonly log?: (message: string) => void;
 }
 
@@ -61,6 +65,7 @@ export function attachPairingServer(httpServer: Server, options: PairingServerOp
   const registry = options.registry ?? createRegistry();
   const clientAddress = options.clientAddress ?? ((request) => normalizeAddress(request.socket.remoteAddress));
   const log = options.log ?? (() => undefined);
+  const now = options.now ?? (() => Date.now());
   const baseAddress = `http://${lan.address}:${port}/`;
   const allowedOrigin = `http://${lan.address}:${port}`;
 
@@ -128,16 +133,38 @@ export function attachPairingServer(httpServer: Server, options: PairingServerOp
     const controllerId = nextControllerId;
     nextControllerId += 1;
     controllers.set(controllerId, socket);
+    // Allow a burst of one second's worth of messages, then the steady rate.
+    const limiter = new RateLimiter(INPUT.maxMessagesPerSecond, INPUT.maxMessagesPerSecond, now());
+    let lastSeq = -1;
 
     socket.on("message", (data, isBinary) => {
-      if (registry.sessionOfController(controllerId) !== null) {
-        // Already paired. Driving input arrives in the next feature; ignore for now.
-        return;
+      if (!limiter.take(now())) {
+        return; // Too many messages: drop silently.
       }
       const message = isBinary ? null : parseControllerMessage(data.toString());
+      const sessionId = registry.sessionOfController(controllerId);
+
+      if (sessionId !== null) {
+        // Paired: only driving input is accepted. Anything else, and stale or repeated
+        // messages (seq not higher than the last one), are dropped.
+        if (message?.type !== "input" || message.seq <= lastSeq) return;
+        lastSeq = message.seq;
+        sendHost(sessionId, {
+          type: "input",
+          steering: message.steering,
+          throttle: message.throttle,
+          brake: message.brake,
+          handbrake: message.handbrake,
+        });
+        return;
+      }
+
       if (!message) {
         refuse(socket, "malformed", "The phone sent a message the game does not understand. Reload the page.", true);
         return;
+      }
+      if (message.type === "input") {
+        return; // Input before pairing (for example from a page that reconnected): ignore.
       }
       reportPair(socket, registry.pair(message.code, controllerId));
     });

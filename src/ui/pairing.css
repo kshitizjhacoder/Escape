@@ -48,6 +48,16 @@
   font-size: clamp(14px, 2vh, 19px);
 }
 
+.pairing__notice {
+  margin: 0 0 clamp(12px, 2vh, 20px);
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: rgba(241, 196, 15, 0.14);
+  color: #ffe08a;
+  font-size: clamp(15px, 2.2vh, 20px);
+  font-weight: 600;
+}
+
 .pairing__body {
   display: flex;
   gap: clamp(16px, 3vw, 40px);

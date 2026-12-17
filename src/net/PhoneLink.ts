@@ -1,4 +1,4 @@
-import { PHONE_LINK_PATH, type ServerToHost } from "./protocol";
+import { clampDrive, type DriveInput, PHONE_LINK_PATH, type ServerToHost } from "./protocol";
 
 /** What the linking screen needs to know about the phone link. */
 export type PhoneLinkState =
@@ -49,6 +49,19 @@ export function parseServerToHost(raw: string): ServerToHost | null {
       return { type: "controller-connected" };
     case "controller-disconnected":
       return { type: "controller-disconnected" };
+    case "input":
+      return typeof m.steering === "number" &&
+        Number.isFinite(m.steering) &&
+        typeof m.throttle === "number" &&
+        Number.isFinite(m.throttle) &&
+        typeof m.brake === "number" &&
+        Number.isFinite(m.brake) &&
+        typeof m.handbrake === "boolean"
+        ? {
+            type: "input",
+            ...clampDrive({ steering: m.steering, throttle: m.throttle, brake: m.brake, handbrake: m.handbrake }),
+          }
+        : null;
     default:
       return null;
   }
@@ -72,6 +85,8 @@ export function nextState(current: PhoneLinkState, message: ServerToHost, localN
     case "controller-disconnected":
       // The server sends a fresh code straight after; until then, show "connecting".
       return current.kind === "connected" ? { kind: "connecting" } : current;
+    case "input":
+      return current;
   }
 }
 
@@ -87,6 +102,7 @@ export class PhoneLink {
 
   constructor(
     private readonly onChange: (state: PhoneLinkState) => void,
+    private readonly onInput: (input: DriveInput) => void = () => undefined,
     private readonly location: { host: string; protocol: string } = window.location,
   ) {}
 
@@ -120,7 +136,13 @@ export class PhoneLink {
     socket.addEventListener("message", (event) => {
       if (typeof event.data !== "string") return;
       const message = parseServerToHost(event.data);
-      if (message) this.setState(nextState(this.state, message, Date.now()));
+      if (!message) return;
+      if (message.type === "input") {
+        const { type: _type, ...drive } = message;
+        this.onInput(drive);
+        return;
+      }
+      this.setState(nextState(this.state, message, Date.now()));
     });
     socket.addEventListener("close", () => {
       if (this.socket !== socket) return;

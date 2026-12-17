@@ -85,7 +85,9 @@ test.describe("phone linking screen", () => {
     const phone = await openPhone(browser, url);
     const phoneProblems = watchErrors(phone);
     await expect(phone.locator("#controller")).toHaveAttribute("data-state", "paired");
-    await expect(phone.locator("#controller-status")).toContainText("Connected!");
+    // The phone switches to its driving controls.
+    await expect(phone.locator("#controls")).toBeVisible();
+    await expect(phone.locator("#controller")).toBeHidden();
     // The used code is removed from the phone's address bar.
     expect(phone.url()).toBe("http://127.0.0.1:5173/controller.html");
 

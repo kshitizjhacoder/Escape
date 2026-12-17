@@ -39,6 +39,7 @@ export class PairingScreen {
   private readonly address = element("span", { id: "pairing-address", class: "pairing__address" });
   private readonly expiry = element("div", { id: "pairing-expiry", class: "pairing__expiry" });
   private readonly steps = element("ol", { class: "pairing__steps" });
+  private readonly notice = element("p", { id: "pairing-notice", class: "pairing__notice", role: "alert" });
   private readonly status = element("div", { id: "pairing-status", class: "pairing__status", "aria-live": "polite" });
   private readonly startPhone = element("button", { id: "start-phone", class: "pairing__button pairing__button--primary", type: "button" }, "Start with phone");
   private readonly startKeyboard = element("button", { id: "start-keyboard", class: "pairing__button", type: "button" }, "Play with keyboard");
@@ -79,7 +80,8 @@ export class PairingScreen {
       "Keyboard: W / S or arrow keys to drive · A / D to steer · Space handbrake · hold C to look around · R reset · Enter to start",
     );
 
-    panel.append(title, tagline, body, this.status, actions, keys);
+    this.notice.hidden = true;
+    panel.append(title, tagline, this.notice, body, this.status, actions, keys);
     this.root.append(panel);
     parent.append(this.root);
 
@@ -89,6 +91,21 @@ export class PairingScreen {
 
     this.render();
     this.countdown = window.setInterval(() => this.renderExpiry(), 250);
+  }
+
+  /**
+   * Show the screen again over the paused game (for example when the phone drops mid-game),
+   * with a short note saying why.
+   */
+  show(notice: string): void {
+    this.notice.textContent = notice;
+    this.notice.hidden = false;
+    if (this.visible) return;
+    this.visible = true;
+    this.root.classList.remove("pairing--hidden");
+    window.addEventListener("keydown", this.handleKey);
+    this.countdown = window.setInterval(() => this.renderExpiry(), 250);
+    this.render();
   }
 
   get isVisible(): boolean {
@@ -111,6 +128,7 @@ export class PairingScreen {
     if (!this.visible) return;
     if (mode === "phone" && this.state.kind !== "connected") return;
     this.visible = false;
+    this.notice.hidden = true;
     this.root.classList.add("pairing--hidden");
     window.removeEventListener("keydown", this.handleKey);
     if (this.countdown !== null) window.clearInterval(this.countdown);

@@ -8,8 +8,9 @@ import { Cockpit, COCKPIT_LAYER } from "./vehicle/Cockpit";
 import { RearViewMirrors } from "./vehicle/Mirrors";
 import { PlayerVehicle } from "./vehicle/PlayerVehicle";
 import { VehicleCamera } from "./vehicle/VehicleCamera";
+import { mergeInputs, PhoneInput } from "./net/PhoneInput";
 import { PhoneLink } from "./net/PhoneLink";
-import { PairingScreen } from "./ui/PairingScreen";
+import { PairingScreen, type StartMode } from "./ui/PairingScreen";
 import { NEUTRAL_INPUT, stepVehicle } from "./vehicle/VehiclePhysics";
 import { TestWorld } from "./world/TestWorld";
 
@@ -36,15 +37,36 @@ function start(): void {
 
   const input = new InputManager(window);
 
-  // Phone linking screen over the paused game. The car does not move until the player starts.
+  const inputChip = document.getElementById("input-chip");
+
+  // Phone linking screen over the paused game. The game is frozen until the player starts.
   let started = false;
-  const pairing = new PairingScreen(document.body, () => {
+  let mode: StartMode = "keyboard";
+  const pairing = new PairingScreen(document.body, (chosen) => {
     started = true;
+    mode = chosen;
     // Drop focus from the start button, so Space (handbrake) cannot press it again.
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
   });
-  const phoneLink = new PhoneLink((state) => pairing.update(state));
+
+  // Phone controls. Keyboard and phone both drive; a silent phone counts as neutral after 1.5 s.
+  const phoneInput = new PhoneInput();
+  const phoneLink = new PhoneLink(
+    (state) => {
+      pairing.update(state);
+      if (state.kind !== "connected") {
+        phoneInput.clear();
+        // The phone dropped mid-game: pause and show the linking screen again.
+        if (started && mode === "phone") {
+          started = false;
+          pairing.show("Phone disconnected. The game is paused. Scan the code again, or play with the keyboard.");
+        }
+      }
+    },
+    (drive) => phoneInput.set(drive, performance.now()),
+  );
   phoneLink.start();
+  let lastDrive = NEUTRAL_INPUT;
   const cameraWorld = new THREE.Vector3();
   exposeDebugSnapshot(() => {
     view.camera.getWorldPosition(cameraWorld);
@@ -55,6 +77,10 @@ function start(): void {
       cameraZ: cameraWorld.z,
       lookYaw: vehicleCamera.currentLookYaw,
       mirrorFrames: mirrors.renderCount,
+      started,
+      phoneFresh: phoneInput.isFresh(performance.now()),
+      driveSteer: lastDrive.steer,
+      driveThrottle: lastDrive.throttle,
     };
   });
 
@@ -75,16 +101,23 @@ function start(): void {
     const frameSeconds = (now - lastTime) / 1000;
     lastTime = now;
 
-    // Before the start, keys are ignored (the linking screen is showing).
+    // While the linking screen shows, the game is frozen and keys are ignored.
     const reset = input.consumeResetRequest();
     if (started && reset) {
       vehicle.reset();
     }
-    const drive = started ? input.readVehicleInput() : NEUTRAL_INPUT;
+    const phoneFresh = phoneInput.isFresh(now);
+    const drive = started ? mergeInputs(input.readVehicleInput(), phoneInput.read(now)) : NEUTRAL_INPUT;
+    lastDrive = drive;
+    if (inputChip) {
+      inputChip.textContent = phoneFresh ? "Phone" : "Keyboard";
+      inputChip.dataset.source = phoneFresh ? "phone" : "keyboard";
+    }
 
     // Fixed-step simulation: the car advances exactly one physics step per tick.
+    // Nothing advances while paused, so the car does not coast behind the linking screen.
     const steps = loop.advance(frameSeconds);
-    for (let i = 0; i < steps; i += 1) {
+    for (let i = 0; i < (started ? steps : 0); i += 1) {
       vehicle.setState(
         stepVehicle(vehicle.currentState, drive, GameConfig.physicsStep),
       );

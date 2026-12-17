@@ -1,16 +1,18 @@
-import { PHONE_LINK_PATH } from "../src/net/protocol";
+import { INPUT, NEUTRAL_DRIVE, PHONE_LINK_PATH } from "../src/net/protocol";
 import "./controller.css";
+import { InputSender } from "./controls";
 import { codeFromUrl, type ControllerView, parseServerToController, viewAfter } from "./pairingClient";
+import { TouchControls } from "./TouchControls";
 
 /**
- * Phone controller page. This version pairs with the game; the driving controls
- * (steering, throttle, brake, handbrake) come in the next feature.
+ * Phone controller page: pairs with the game, then shows the driving controls
+ * (drag-to-steer wheel, gas, brake, handbrake) and sends them to the game.
  */
 
-function byId<T extends HTMLElement>(id: string): T {
+function byId<T extends Element>(id: string): T {
   const node = document.getElementById(id);
   if (!node) throw new Error(`Missing #${id} in controller.html`);
-  return node as T;
+  return node as unknown as T;
 }
 
 const root = byId<HTMLElement>("controller");
@@ -18,10 +20,14 @@ const status = byId<HTMLElement>("controller-status");
 const form = byId<HTMLFormElement>("code-form");
 const input = byId<HTMLInputElement>("code-input");
 const retry = byId<HTMLButtonElement>("retry");
+const controlsPanel = byId<HTMLElement>("controls");
+const linkText = byId<HTMLElement>("link-text");
+const fullscreen = byId<HTMLButtonElement>("fullscreen");
 
 let socket: WebSocket | null = null;
 let view: ControllerView = { kind: "connecting" };
 let pendingCode: string | null = codeFromUrl(window.location.search);
+let sendTimer: number | null = null;
 
 // Remove the code from the address bar: a code works once, and reloading the page with a used
 // code would count as a wrong attempt.
@@ -29,11 +35,46 @@ if (window.location.search) {
   window.history.replaceState(null, "", window.location.pathname);
 }
 
+const sender = new InputSender(
+  (message) => {
+    if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message));
+  },
+  () => performance.now(),
+);
+
+const touch = new TouchControls(
+  {
+    steerPad: byId<HTMLElement>("steer-pad"),
+    wheel: byId<SVGElement>("steer-wheel"),
+    gas: byId<HTMLElement>("pedal-gas"),
+    brake: byId<HTMLElement>("pedal-brake"),
+    handbrake: byId<HTMLElement>("btn-handbrake"),
+  },
+  (state) => sender.update(state),
+);
+
+/** Start or stop sending controls. Sending runs only while paired. */
+function setDriving(on: boolean): void {
+  touch.setEnabled(on);
+  controlsPanel.hidden = !on;
+  root.hidden = on;
+  document.body.classList.toggle("is-driving", on);
+  if (on && sendTimer === null) {
+    sender.update(NEUTRAL_DRIVE);
+    sender.tick();
+    sendTimer = window.setInterval(() => sender.tick(), INPUT.sendIntervalMs);
+  } else if (!on && sendTimer !== null) {
+    window.clearInterval(sendTimer);
+    sendTimer = null;
+  }
+}
+
 function show(next: ControllerView): void {
   view = next;
   root.dataset.state = next.kind;
   form.hidden = next.kind !== "enter-code";
   retry.hidden = !(next.kind === "refused" || next.kind === "host-left" || next.kind === "lost");
+  setDriving(next.kind === "paired");
 
   switch (next.kind) {
     case "connecting":
@@ -45,7 +86,8 @@ function show(next: ControllerView): void {
       input.focus();
       break;
     case "paired":
-      status.textContent = "Connected! Look at the game screen and press Start. (Steering controls arrive in the next update.)";
+      status.textContent = "Connected.";
+      linkText.textContent = "Connected · press Start on the game screen";
       if ("vibrate" in navigator) navigator.vibrate(60);
       break;
     case "refused":
@@ -118,6 +160,21 @@ input.addEventListener("input", () => {
 retry.addEventListener("click", () => {
   pendingCode = null;
   connect();
+});
+
+// Full screen hides the browser bars; on Android it also allows locking to landscape.
+fullscreen.addEventListener("click", () => {
+  const el = document.documentElement;
+  if (document.fullscreenElement) {
+    void document.exitFullscreen();
+    return;
+  }
+  el.requestFullscreen?.()
+    .then(() => {
+      const orientation = screen.orientation as ScreenOrientation & { lock?: (o: string) => Promise<void> };
+      return orientation.lock?.("landscape");
+    })
+    .catch(() => undefined);
 });
 
 connect();

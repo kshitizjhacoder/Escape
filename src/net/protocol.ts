@@ -24,6 +24,28 @@ export const PAIRING = {
   maxMessageBytes: 1024,
 } as const;
 
+/** Driving input timing (design doc, Section 2.7). */
+export const INPUT = {
+  /** The phone checks its controls this often and sends any change, in milliseconds (30 per second). */
+  sendIntervalMs: 33,
+  /** The phone sends its controls at least this often even when nothing changed (heartbeat). */
+  heartbeatMs: 500,
+  /** The game treats the phone as gone (car to neutral) after this long without a message. */
+  neutralTimeoutMs: 1500,
+  /** Most messages per second the server accepts from one phone. Extra messages are dropped. */
+  maxMessagesPerSecond: 60,
+} as const;
+
+/** The phone's controls. Steering -1 (full left) to 1 (full right); throttle and brake 0 to 1. */
+export interface DriveInput {
+  readonly steering: number;
+  readonly throttle: number;
+  readonly brake: number;
+  readonly handbrake: boolean;
+}
+
+export const NEUTRAL_DRIVE: DriveInput = { steering: 0, throttle: 0, brake: 0, handbrake: false };
+
 /** Shown on the phone when it is refused because it is on another network. */
 export const WIFI_REFUSAL_MESSAGE =
   "Phone is not on the same Wi-Fi as this computer. " +
@@ -50,7 +72,8 @@ export type ServerToHost =
     }
   | { readonly type: "locked"; readonly until: number; readonly serverTime: number }
   | { readonly type: "controller-connected" }
-  | { readonly type: "controller-disconnected" };
+  | { readonly type: "controller-disconnected" }
+  | ({ readonly type: "input" } & DriveInput);
 
 // ------------------------------------------------------------------ server → phone
 
@@ -69,7 +92,10 @@ export type ServerToController =
 
 // ------------------------------------------------------------------ phone → server
 
-export type ControllerToServer = { readonly type: "pair"; readonly code: string };
+export type ControllerToServer =
+  | { readonly type: "pair"; readonly code: string }
+  /** Driving controls. `seq` goes up by one with each message; older messages are ignored. */
+  | ({ readonly type: "input"; readonly seq: number } & DriveInput);
 
 /** Close codes used by the server (4000–4999 are free for applications). */
 export const CLOSE = {
@@ -84,6 +110,26 @@ const CODE_PATTERN = /^\d{6}$/;
 export function isPairingCode(value: unknown): value is string {
   return typeof value === "string" && CODE_PATTERN.test(value);
 }
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value));
+}
+
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value);
+}
+
+/** Clamp driving values to their allowed ranges. */
+export function clampDrive(input: DriveInput): DriveInput {
+  return {
+    steering: clamp(input.steering, -1, 1),
+    throttle: clamp(input.throttle, 0, 1),
+    brake: clamp(input.brake, 0, 1),
+    handbrake: input.handbrake,
+  };
+}
+
+const INPUT_KEYS = ["type", "seq", "steering", "throttle", "brake", "handbrake"];
 
 /**
  * Parse a message from a phone. Returns null for anything that is not exactly a known
@@ -107,6 +153,28 @@ export function parseControllerMessage(raw: string): ControllerToServer | null {
   const keys = Object.keys(record);
   if (record.type === "pair" && keys.length === 2 && keys.includes("code") && isPairingCode(record.code)) {
     return { type: "pair", code: record.code };
+  }
+  if (
+    record.type === "input" &&
+    keys.length === INPUT_KEYS.length &&
+    INPUT_KEYS.every((k) => keys.includes(k)) &&
+    Number.isSafeInteger(record.seq) &&
+    (record.seq as number) >= 0 &&
+    isFiniteNumber(record.steering) &&
+    isFiniteNumber(record.throttle) &&
+    isFiniteNumber(record.brake) &&
+    typeof record.handbrake === "boolean"
+  ) {
+    return {
+      type: "input",
+      seq: record.seq as number,
+      ...clampDrive({
+        steering: record.steering,
+        throttle: record.throttle,
+        brake: record.brake,
+        handbrake: record.handbrake,
+      }),
+    };
   }
   return null;
 }
