@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <meta name="theme-color" content="#0e141b" />
+    <title>Project ESCAPE · Controller</title>
+  </head>
+  <body>
+    <main id="controller" class="controller" data-state="starting">
+      <header class="controller__header">
+        <h1 class="controller__title">PROJECT ESCAPE</h1>
+        <p class="controller__subtitle">Phone controller</p>
+      </header>
+
+      <section id="controller-status" class="controller__status" aria-live="polite">Starting…</section>
+
+      <form id="code-form" class="controller__form" hidden>
+        <label for="code-input" class="controller__label">Type the 6-digit code shown on the game screen</label>
+        <input
+          id="code-input"
+          class="controller__input"
+          inputmode="numeric"
+          autocomplete="one-time-code"
+          pattern="[0-9]{6}"
+          maxlength="6"
+          placeholder="000000"
+          required
+        />
+        <button id="code-submit" class="controller__button" type="submit">Connect</button>
+      </form>
+
+      <button id="retry" class="controller__button controller__button--secondary" type="button" hidden>Try again</button>
+    </main>
+    <script type="module" src="/controller/main.ts"></script>
+  </body>
+</html>

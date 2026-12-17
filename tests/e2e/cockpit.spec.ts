@@ -29,6 +29,8 @@ async function openGame(page: Page): Promise<string[]> {
   page.on("pageerror", (err) => problems.push(`page error: ${err.message}`));
   await page.goto("/");
   await expect(page.locator("#game canvas")).toHaveCount(1);
+  // Skip the phone linking screen.
+  await page.click("#start-keyboard");
   await expect.poll(async () => (await snapshot(page)).cameraY).toBeGreaterThan(0);
   await page.waitForTimeout(300);
   return problems;

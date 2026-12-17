@@ -1,0 +1,66 @@
+import type { RefusalReason, ServerToController } from "../src/net/protocol";
+
+const REASONS: readonly RefusalReason[] = ["wifi", "origin", "bad-code", "expired", "locked", "busy", "malformed"];
+
+/** Parse a message from the server. Returns null for anything unexpected. */
+export function parseServerToController(raw: string): ServerToController | null {
+  let data: unknown;
+  try {
+    data = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (typeof data !== "object" || data === null) return null;
+  const m = data as Record<string, unknown>;
+  if (m.type === "paired" && typeof m.token === "string") {
+    return { type: "paired", token: m.token };
+  }
+  if (m.type === "host-left") {
+    return { type: "host-left" };
+  }
+  if (
+    m.type === "refused" &&
+    typeof m.reason === "string" &&
+    (REASONS as readonly string[]).includes(m.reason) &&
+    typeof m.message === "string"
+  ) {
+    const reason = m.reason as RefusalReason;
+    return typeof m.attemptsLeft === "number"
+      ? { type: "refused", reason, message: m.message, attemptsLeft: m.attemptsLeft }
+      : { type: "refused", reason, message: m.message };
+  }
+  return null;
+}
+
+/** What the phone screen shows. */
+export type ControllerView =
+  | { readonly kind: "connecting" }
+  | { readonly kind: "enter-code"; readonly message: string }
+  | { readonly kind: "paired" }
+  | { readonly kind: "refused"; readonly message: string; readonly canRetry: boolean }
+  | { readonly kind: "host-left" }
+  | { readonly kind: "lost" };
+
+/**
+ * Next screen after a server message. A wrong or expired code lets the player type the code
+ * again on the same connection. Other refusals close the connection and offer "Try again".
+ */
+export function viewAfter(message: ServerToController): ControllerView {
+  switch (message.type) {
+    case "paired":
+      return { kind: "paired" };
+    case "host-left":
+      return { kind: "host-left" };
+    case "refused":
+      if (message.reason === "bad-code" || message.reason === "expired" || message.reason === "locked") {
+        return { kind: "enter-code", message: message.message };
+      }
+      return { kind: "refused", message: message.message, canRetry: true };
+  }
+}
+
+/** Read the pairing code from the page address (`?code=123456`), or null if missing or malformed. */
+export function codeFromUrl(search: string): string | null {
+  const code = new URLSearchParams(search).get("code");
+  return code !== null && /^\d{6}$/.test(code) ? code : null;
+}

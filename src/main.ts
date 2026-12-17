@@ -8,7 +8,9 @@ import { Cockpit, COCKPIT_LAYER } from "./vehicle/Cockpit";
 import { RearViewMirrors } from "./vehicle/Mirrors";
 import { PlayerVehicle } from "./vehicle/PlayerVehicle";
 import { VehicleCamera } from "./vehicle/VehicleCamera";
-import { stepVehicle } from "./vehicle/VehiclePhysics";
+import { PhoneLink } from "./net/PhoneLink";
+import { PairingScreen } from "./ui/PairingScreen";
+import { NEUTRAL_INPUT, stepVehicle } from "./vehicle/VehiclePhysics";
 import { TestWorld } from "./world/TestWorld";
 
 function start(): void {
@@ -33,6 +35,16 @@ function start(): void {
   view.camera.layers.enable(COCKPIT_LAYER);
 
   const input = new InputManager(window);
+
+  // Phone linking screen over the paused game. The car does not move until the player starts.
+  let started = false;
+  const pairing = new PairingScreen(document.body, () => {
+    started = true;
+    // Drop focus from the start button, so Space (handbrake) cannot press it again.
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+  });
+  const phoneLink = new PhoneLink((state) => pairing.update(state));
+  phoneLink.start();
   const cameraWorld = new THREE.Vector3();
   exposeDebugSnapshot(() => {
     view.camera.getWorldPosition(cameraWorld);
@@ -63,27 +75,29 @@ function start(): void {
     const frameSeconds = (now - lastTime) / 1000;
     lastTime = now;
 
-    if (input.consumeResetRequest()) {
+    // Before the start, keys are ignored (the linking screen is showing).
+    const reset = input.consumeResetRequest();
+    if (started && reset) {
       vehicle.reset();
     }
+    const drive = started ? input.readVehicleInput() : NEUTRAL_INPUT;
 
     // Fixed-step simulation: the car advances exactly one physics step per tick.
     const steps = loop.advance(frameSeconds);
     for (let i = 0; i < steps; i += 1) {
       vehicle.setState(
-        stepVehicle(vehicle.currentState, input.readVehicleInput(), GameConfig.physicsStep),
+        stepVehicle(vehicle.currentState, drive, GameConfig.physicsStep),
       );
     }
 
     // Per-frame visuals: steering wheel, gauges, look-around and sway.
-    const drive = input.readVehicleInput();
     cockpit.setSteer(drive.steer);
     cockpit.setInstruments(vehicle.currentState.speed, drive.throttle);
     vehicleCamera.update(
       frameSeconds,
       vehicle.currentState,
       drive.steer,
-      input.isLookHeld(),
+      started && input.isLookHeld(),
       GameConfig.vehicle.maxForwardSpeed,
     );
 
