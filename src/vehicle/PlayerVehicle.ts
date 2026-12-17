@@ -1,5 +1,9 @@
 import * as THREE from "three";
+import { GameConfig } from "../core/GameConfig";
 import { REST_STATE, type VehicleState } from "./VehiclePhysics";
+
+/** Where the car starts and where R puts it back: at rest in the centre of the left lane. */
+export const SPAWN_STATE: VehicleState = { ...REST_STATE, x: GameConfig.world.spawnX };
 
 /**
  * The player's car: its physics state and its 3D object.
@@ -10,7 +14,7 @@ export class PlayerVehicle {
   /** Root object of the car in the scene. */
   readonly object: THREE.Group;
 
-  private state: VehicleState = REST_STATE;
+  private state: VehicleState = SPAWN_STATE;
 
   constructor(scene: THREE.Scene) {
     this.object = new THREE.Group();
@@ -28,7 +32,7 @@ export class PlayerVehicle {
   }
 
   reset(): void {
-    this.setState(REST_STATE);
+    this.setState(SPAWN_STATE);
   }
 
   /**

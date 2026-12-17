@@ -9,7 +9,7 @@ import { RearViewMirrors } from "./vehicle/Mirrors";
 import { PlayerVehicle } from "./vehicle/PlayerVehicle";
 import { VehicleCamera } from "./vehicle/VehicleCamera";
 import { stepVehicle } from "./vehicle/VehiclePhysics";
-import { buildTestWorld } from "./world/TestWorld";
+import { TestWorld } from "./world/TestWorld";
 
 function start(): void {
   const container = document.getElementById("game");
@@ -19,7 +19,7 @@ function start(): void {
   }
 
   const view = new SceneManager(container);
-  buildTestWorld(view.scene);
+  const world = new TestWorld(view.scene);
 
   // The car, its mirrors, its cockpit, and the cockpit camera at the driver's eyes.
   const vehicle = new PlayerVehicle(view.scene);
@@ -87,7 +87,9 @@ function start(): void {
       GameConfig.vehicle.maxForwardSpeed,
     );
 
-    // Mirrors first (into their texture, every few frames), then the driver's view.
+    // Keep the endless road around the car, then draw the mirrors (every few frames)
+    // into their texture, then the driver's view.
+    world.update(vehicle.currentState.x, vehicle.currentState.z);
     mirrors.render(view.renderer, view.scene);
     view.render();
 

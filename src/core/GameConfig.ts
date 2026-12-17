@@ -10,8 +10,14 @@ export const GameConfig = {
   /** Largest real frame time the loop will simulate, to avoid a spiral of catch-up steps. */
   maxFrameTime: 0.25,
 
-  /** Camera field of view in degrees. */
+  /** Camera vertical field of view in degrees (used as-is on screens up to about 16:9). */
   cameraFov: 70,
+
+  /**
+   * Widest horizontal field of view in degrees. On wider screens the vertical field of
+   * view shrinks so the picture is not stretched (a 2.2:1 window would otherwise show 113°).
+   */
+  maxHorizontalFov: 100,
 
   /** Near and far clipping distances in metres. */
   cameraNear: 0.1,
@@ -58,11 +64,11 @@ export const GameConfig = {
     /** Driver eye height above the road in metres. */
     eyeHeight: 1.15,
     /** Resting camera tilt in radians. Slightly down, so more road and less sky is visible. */
-    basePitch: -0.05,
+    basePitch: -0.08,
     /** Driver eye position along the car's length (negative is forward), in metres. */
     eyeForward: -0.35,
-    /** Driver seat offset across the car in metres. Negative is left: the car is left-hand drive. */
-    eyeSide: -0.37,
+    /** Driver seat offset across the car in metres. Positive is right: the car is right-hand drive. */
+    eyeSide: 0.37,
     /** Largest look-around angle to either side in radians (about 69 degrees). */
     maxLookYaw: 1.2,
     /** How fast the look-around turns, in radians per second. */
@@ -104,5 +110,30 @@ export const GameConfig = {
     cameraBack: 0.9,
     /** Rear camera tilt in radians. Slightly down, so the mirrors show road, not sky. */
     cameraPitch: -0.04,
+  },
+
+  /**
+   * Test world. Traffic drives on the left. The road runs along Z and never ends:
+   * road, markings and scenery follow the car in fixed steps, and fog hides the horizon.
+   */
+  world: {
+    /** Width of each lane in metres. There are two lanes, split by the centre line at x = 0. */
+    laneWidth: 3.5,
+    /** Paved shoulder beyond each lane, in metres. */
+    shoulderWidth: 1.5,
+    /** Where the car starts: centre of the left lane (the car faces -Z, so its left is -X). */
+    spawnX: -1.75,
+    /**
+     * The scenery pattern repeats every this many metres. Must be a whole multiple of the
+     * dash and post spacing, so markings line up when the scenery moves.
+     */
+    sceneryPeriod: 240,
+    /** How far the road and scenery reach ahead of and behind their anchor, in metres. */
+    sceneryHalfLength: 600,
+    /** Distance fog: starts at `fogNear` metres and hides everything past `fogFar`. */
+    fogNear: 80,
+    fogFar: 340,
+    /** Sky and fog colour. */
+    skyColor: 0xa9c2d8,
   },
 } as const;

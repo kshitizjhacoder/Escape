@@ -1,4 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
+import { GameConfig } from "../../src/core/GameConfig";
+
+/** The car starts in the centre of the left lane (traffic keeps left). */
+const SPAWN_X = GameConfig.world.spawnX;
 
 interface Snapshot {
   x: number;
@@ -30,16 +34,16 @@ async function openGame(page: Page): Promise<string[]> {
   await page.goto("/");
   await expect(page.locator("#game canvas")).toHaveCount(1);
   // Wait for the first frames so the loop is running.
-  await expect.poll(async () => (await snapshot(page)).x).toBe(0);
+  await expect.poll(async () => (await snapshot(page)).x).toBe(SPAWN_X);
   await page.waitForTimeout(300);
   return problems;
 }
 
 test.describe("vehicle driving (vertical slice)", () => {
-  test("loads with no console errors and a rest state at the origin", async ({ page }) => {
+  test("loads with no console errors, at rest in the left lane", async ({ page }) => {
     const problems = await openGame(page);
     const s = await snapshot(page);
-    expect(s).toMatchObject({ x: 0, z: 0, heading: 0, speed: 0 });
+    expect(s).toMatchObject({ x: SPAWN_X, z: 0, heading: 0, speed: 0 });
     expect(problems).toEqual([]);
   });
 
@@ -86,7 +90,7 @@ test.describe("vehicle driving (vertical slice)", () => {
     await page.keyboard.up("KeyD");
     const afterRight = await snapshot(page);
     expect(afterRight.heading).toBeGreaterThan(0.05);
-    expect(afterRight.x).toBeGreaterThan(0.5);
+    expect(afterRight.x).toBeGreaterThan(SPAWN_X + 0.5);
 
     await page.keyboard.down("KeyA");
     await page.waitForTimeout(1600);
@@ -110,7 +114,7 @@ test.describe("vehicle driving (vertical slice)", () => {
     expect(afterHandbrake).toBeLessThan(before - 3);
   });
 
-  test("R resets the car to the start", async ({ page }) => {
+  test("R resets the car to the start in the left lane", async ({ page }) => {
     const problems = await openGame(page);
     await page.keyboard.down("KeyW");
     await page.waitForTimeout(1500);
@@ -121,7 +125,7 @@ test.describe("vehicle driving (vertical slice)", () => {
     await expect
       .poll(async () => (await snapshot(page)).z)
       .toBe(0);
-    expect(await snapshot(page)).toMatchObject({ x: 0, z: 0, heading: 0, speed: 0 });
+    expect(await snapshot(page)).toMatchObject({ x: SPAWN_X, z: 0, heading: 0, speed: 0 });
     expect(problems).toEqual([]);
   });
 });

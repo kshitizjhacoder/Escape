@@ -1,12 +1,13 @@
 import * as THREE from "three";
 import { describe, expect, it } from "vitest";
+import { verticalFovFor } from "../../src/core/CameraFov";
 import { GameConfig } from "../../src/core/GameConfig";
 import { needleAngle } from "../../src/vehicle/CockpitMotion";
 import { Cockpit, COCKPIT_LAYER, CockpitPart } from "../../src/vehicle/Cockpit";
 import { RearViewMirrors } from "../../src/vehicle/Mirrors";
 
 /**
- * Checks what the driver can see from the left seat.
+ * Checks what the driver can see from the right seat (right-hand drive).
  * Rays are cast from the driver's eyes. Angles are measured from straight ahead (-Z):
  * `down` is degrees below the horizon, `side` is degrees to the right.
  */
@@ -62,7 +63,7 @@ function worldPosition(object: THREE.Object3D): THREE.Vector3 {
 
 /** The driver's camera at the eyes, as the game sets it up (16:9 window). */
 function driverCamera(lookYaw = 0): THREE.PerspectiveCamera {
-  const camera = new THREE.PerspectiveCamera(GameConfig.cameraFov, 16 / 9, 0.1, 100);
+  const camera = new THREE.PerspectiveCamera(verticalFovFor(16 / 9), 16 / 9, 0.1, 100);
   camera.rotation.order = "YXZ";
   camera.position.copy(EYE);
   camera.rotation.set(c.basePitch, -lookYaw, 0);
@@ -85,13 +86,13 @@ function unobstructed(car: THREE.Group, object: THREE.Object3D): boolean {
   return hit?.object === object;
 }
 
-describe("cockpit view (left-hand drive)", () => {
+describe("cockpit view (right-hand drive)", () => {
   const sides = [-30, -20, -10, 0, 10, 20, 30];
   const downs = [-10, -5, 0, 2, 4, 6, 8];
 
-  it("seats the driver on the left of the car", () => {
-    expect(c.eyeSide).toBeLessThan(-0.2);
-    expect(c.eyeSide).toBeGreaterThan(-0.6);
+  it("seats the driver on the right of the car", () => {
+    expect(c.eyeSide).toBeGreaterThan(0.2);
+    expect(c.eyeSide).toBeLessThan(0.6);
   });
 
   it("keeps the road ahead clear from 10 degrees above the horizon to 8 degrees below, across ±30 degrees", () => {
@@ -117,24 +118,26 @@ describe("cockpit view (left-hand drive)", () => {
     }
   });
 
-  it("puts the steering wheel straight in front of the driver, on the left", () => {
+  it("puts the steering wheel straight in front of the driver, on the right", () => {
     const { cockpit } = buildCockpit();
     const wheel = worldPosition(part(cockpit, CockpitPart.steeringWheel));
     expect(wheel.x).toBeCloseTo(c.eyeSide, 5);
-    expect(wheel.x).toBeLessThan(0);
+    expect(wheel.x).toBeGreaterThan(0);
     expect(wheel.z).toBeLessThan(c.eyeForward);
     expect(wheel.y).toBeLessThan(c.eyeHeight);
   });
 
-  it("shows the top of the wheel rim in the lower part of the default view", () => {
+  it("shows the upper half of the wheel, hub included, in the default view", () => {
     const { car, cockpit } = buildCockpit();
-    const rimTop = part(cockpit, CockpitPart.steeringWheel).localToWorld(new THREE.Vector3(0, 0.175, 0));
-    expect(onScreen(driverCamera(), rimTop)).toBe(true);
+    const camera = driverCamera();
+    const rimTop = part(cockpit, CockpitPart.steeringWheel).localToWorld(new THREE.Vector3(0, 0.18, 0));
+    expect(onScreen(camera, rimTop)).toBe(true);
+    expect(onScreen(camera, worldPosition(part(cockpit, CockpitPart.wheelHub)))).toBe(true);
     // Looking down past the rim lands on the wheel, gauges or dashboard, not the road.
     expect(firstHit(car, 30, 0)).toBeDefined();
   });
 
-  it("shows the gauges above the wheel rim, in front of the driver", () => {
+  it("shows the gauges through the wheel's upper opening, unblocked", () => {
     const { car, cockpit } = buildCockpit();
     const camera = driverCamera();
     for (const name of [CockpitPart.speedNeedle, CockpitPart.tachNeedle]) {
@@ -150,7 +153,7 @@ describe("cockpit view (left-hand drive)", () => {
 
   it("shows the bonnet just below the clear band", () => {
     const { car } = buildCockpit();
-    expect(firstHit(car, 14, 25)?.object.name).toBe(CockpitPart.bonnet);
+    expect(firstHit(car, 14, -20)?.object.name).toMatch(/^bonnet/);
   });
 
   it("uses a resting camera tilt that looks only slightly down", () => {
@@ -185,13 +188,24 @@ describe("mirrors", () => {
     }
   });
 
-  it("shows the left mirror and the rear-view mirror in the default view, unblocked", () => {
+  it("shows the driver's (right) mirror and the rear-view mirror in the default view, unblocked", () => {
     const { car, cockpit } = buildCockpit();
     const camera = driverCamera();
-    for (const name of [CockpitPart.mirrorLeft, CockpitPart.mirrorRear]) {
+    for (const name of [CockpitPart.mirrorRight, CockpitPart.mirrorRear]) {
       const glass = part(cockpit, name);
       expect(onScreen(camera, worldPosition(glass)), `${name} on screen`).toBe(true);
       expect(unobstructed(car, glass), `${name} unblocked`).toBe(true);
+    }
+  });
+
+  it("fits the whole rear-view mirror glass on a 16:9 screen", () => {
+    const { cockpit } = buildCockpit();
+    const glass = part(cockpit, CockpitPart.mirrorRear);
+    const camera = driverCamera();
+    for (const fx of [-0.5, 0.5]) {
+      for (const fy of [-0.5, 0.5]) {
+        expect(onScreen(camera, glass.localToWorld(new THREE.Vector3(fx * 0.27, fy * 0.075, 0)))).toBe(true);
+      }
     }
   });
 
@@ -217,11 +231,11 @@ describe("mirrors", () => {
     }
   });
 
-  it("shows the right mirror when the driver looks right (C + steer right), as in a real car", () => {
+  it("shows the passenger's (left) mirror when the driver looks left (C + steer left), as in a real car", () => {
     const { car, cockpit } = buildCockpit();
-    const glass = part(cockpit, CockpitPart.mirrorRight);
+    const glass = part(cockpit, CockpitPart.mirrorLeft);
     expect(onScreen(driverCamera(0), worldPosition(glass))).toBe(false);
-    expect(onScreen(driverCamera(c.maxLookYaw), worldPosition(glass))).toBe(true);
+    expect(onScreen(driverCamera(-c.maxLookYaw), worldPosition(glass))).toBe(true);
     expect(unobstructed(car, glass)).toBe(true);
   });
 

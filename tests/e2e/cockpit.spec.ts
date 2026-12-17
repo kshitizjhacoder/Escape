@@ -47,7 +47,7 @@ test.describe("cockpit camera", () => {
     const problems = await openGame(page);
     const s = await snapshot(page);
     expect(s.cameraY).toBeCloseTo(GameConfig.cockpit.eyeHeight, 2);
-    // Left-hand drive: at rest the car faces -Z, so the driver's seat is on the -X side.
+    // Right-hand drive: at rest the car faces -Z, so the driver's seat is on the +X side.
     expect(s.cameraX - s.x).toBeCloseTo(GameConfig.cockpit.eyeSide, 2);
     expect(s.cameraZ - s.z).toBeCloseTo(GameConfig.cockpit.eyeForward, 2);
     expect(problems).toEqual([]);
@@ -134,7 +134,7 @@ test.describe("cockpit camera", () => {
     expect(Math.abs(atCapture.x)).toBeLessThan(6);
   });
 
-  test("screenshot of the default view at rest (wheel, gauges, left and rear mirrors)", async ({ page }, testInfo) => {
+  test("screenshot of the default view at rest (wheel, gauges, right and rear mirrors)", async ({ page }, testInfo) => {
     const problems = await openGame(page);
     const path = testInfo.outputPath("cockpit-rest.png");
     await page.screenshot({ path });
@@ -142,17 +142,31 @@ test.describe("cockpit camera", () => {
     expect(problems).toEqual([]);
   });
 
-  test("screenshot looking right (C + D), showing the right mirror", async ({ page }, testInfo) => {
+  test("screenshot on a wide 1917×888 window, after driving 6 s down the endless road", async ({ page }, testInfo) => {
+    await page.setViewportSize({ width: 1917, height: 888 });
+    const problems = await openGame(page);
+    await page.keyboard.down("KeyW");
+    await page.waitForTimeout(6000);
+    const atCapture = await snapshot(page);
+    const path = testInfo.outputPath("cockpit-wide.png");
+    await page.screenshot({ path });
+    await page.keyboard.up("KeyW");
+    await testInfo.attach("cockpit-wide", { path, contentType: "image/png" });
+    expect(atCapture.z).toBeLessThan(-30);
+    expect(problems).toEqual([]);
+  });
+
+  test("screenshot looking left (C + A), showing the passenger's mirror", async ({ page }, testInfo) => {
     await openGame(page);
     await page.keyboard.down("KeyC");
-    await page.keyboard.down("KeyD");
+    await page.keyboard.down("KeyA");
     await expect
       .poll(async () => (await snapshot(page)).lookYaw, { timeout: 3000 })
-      .toBeGreaterThan(GameConfig.cockpit.maxLookYaw * 0.99);
-    const path = testInfo.outputPath("cockpit-look-right.png");
+      .toBeLessThan(-GameConfig.cockpit.maxLookYaw * 0.99);
+    const path = testInfo.outputPath("cockpit-look-left.png");
     await page.screenshot({ path });
-    await page.keyboard.up("KeyD");
+    await page.keyboard.up("KeyA");
     await page.keyboard.up("KeyC");
-    await testInfo.attach("cockpit-look-right", { path, contentType: "image/png" });
+    await testInfo.attach("cockpit-look-left", { path, contentType: "image/png" });
   });
 });
