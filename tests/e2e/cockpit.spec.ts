@@ -58,11 +58,11 @@ test.describe("cockpit camera", () => {
   test("the camera stays inside the car while driving", async ({ page }) => {
     await openGame(page);
     await page.keyboard.down("KeyW");
-    await page.waitForTimeout(2000);
+    // Software rendering in the tests draws the city at a few FPS, so wait for distance, not time.
+    await expect.poll(async () => (await snapshot(page)).z, { timeout: 30_000 }).toBeLessThan(-5);
     await page.keyboard.up("KeyW");
 
     const s = await snapshot(page);
-    expect(s.z).toBeLessThan(-5);
     expect(s.cameraY).toBeCloseTo(GameConfig.cockpit.eyeHeight, 2);
     expect(eyeDistanceFromCar(s)).toBeCloseTo(SEAT_DISTANCE, 2);
   });
@@ -70,10 +70,8 @@ test.describe("cockpit camera", () => {
   test("the mirrors keep rendering while the game runs, with no errors", async ({ page }) => {
     const problems = await openGame(page);
     const before = (await snapshot(page)).mirrorFrames;
-    await page.waitForTimeout(1000);
-    const after = (await snapshot(page)).mirrorFrames;
     expect(before).toBeGreaterThan(0);
-    expect(after).toBeGreaterThan(before);
+    await expect.poll(async () => (await snapshot(page)).mirrorFrames, { timeout: 15_000 }).toBeGreaterThan(before);
     expect(problems).toEqual([]);
   });
 
@@ -148,7 +146,8 @@ test.describe("cockpit camera", () => {
     await page.setViewportSize({ width: 1917, height: 888 });
     const problems = await openGame(page);
     await page.keyboard.down("KeyW");
-    await page.waitForTimeout(6000);
+    // Software rendering in the tests draws the city at a few FPS, so wait for distance, not time.
+    await expect.poll(async () => (await snapshot(page)).z, { timeout: 40_000 }).toBeLessThan(-30);
     const atCapture = await snapshot(page);
     const path = testInfo.outputPath("cockpit-wide.png");
     await page.screenshot({ path });

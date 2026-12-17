@@ -20,7 +20,7 @@ export class SceneManager {
     container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
-    // Sky colour and fog are set by the world (src/world/TestWorld.ts).
+    // Sky colour and fog are set by the world (src/world/CityWorld.ts).
     this.scene.background = new THREE.Color(GameConfig.world.skyColor);
 
     const aspect = window.innerWidth / window.innerHeight;

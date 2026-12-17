@@ -33,17 +33,17 @@ export const GameConfig = {
     /** Reverse top speed in metres per second. */
     maxReverseSpeed: 8,
     /** Acceleration at zero speed in m/s². Falls off linearly to zero at top speed. */
-    engineAccel: 12,
+    engineAccel: 8,
     /** Braking deceleration in m/s² when the brake is held while moving forward. */
-    brakeDecel: 25,
+    brakeDecel: 16,
     /** Handbrake deceleration in m/s² (applied in the direction of travel). */
-    handbrakeDecel: 15,
+    handbrakeDecel: 11,
     /** Constant rolling resistance in m/s². */
     rollingResistance: 0.4,
     /** Quadratic drag coefficient in 1/m. Deceleration = drag × speed². */
     dragCoefficient: 0.0008,
     /** Largest front-wheel angle in radians, reached at standstill. */
-    maxSteerAngle: 0.6,
+    maxSteerAngle: 0.42,
     /** How much speed reduces the steering angle. Higher means less steering at speed. */
     steerSpeedFalloff: 0.03,
     /** Distance between front and rear axles in metres. */
@@ -51,10 +51,13 @@ export const GameConfig = {
     /** Extra yaw multiplier while the handbrake is held, for drift feel. */
     handbrakeYawBoost: 1.5,
     /**
-     * Tyre grip limit: largest sideways acceleration in m/s² (about 1.2 g).
+     * Tyre grip limit: largest sideways acceleration in m/s² (about 0.9 g).
      * Caps the turn rate at speed so steering is not twitchy. The handbrake may exceed it by handbrakeYawBoost.
      */
-    maxLateralAccel: 12,
+    maxLateralAccel: 9,
+    /** Body size seen from above, in metres (for collisions). */
+    bodyLength: 4.4,
+    bodyWidth: 1.9,
     /** Speed below which the car is treated as stopped, in m/s. */
     stopSpeedEpsilon: 0.05,
   },
@@ -113,23 +116,31 @@ export const GameConfig = {
   },
 
   /**
-   * Test world. Traffic drives on the left. The road runs along Z and never ends:
-   * road, markings and scenery follow the car in fixed steps, and fog hides the horizon.
+   * City. Traffic drives on the left. Streets form an endless grid: streets along Z at
+   * x = k × blockSize (the car starts on the one at x = 0) and streets along X at
+   * z = (k + ½) × blockSize. Blocks of buildings are built around the car as it drives.
    */
   world: {
-    /** Width of each lane in metres. There are two lanes, split by the centre line at x = 0. */
+    /** Width of each lane in metres. There are two lanes, split by the centre line. */
     laneWidth: 3.5,
-    /** Paved shoulder beyond each lane, in metres. */
+    /** Parking shoulder beyond each lane, before the kerb, in metres. */
     shoulderWidth: 1.5,
     /** Where the car starts: centre of the left lane (the car faces -Z, so its left is -X). */
     spawnX: -1.75,
-    /**
-     * The scenery pattern repeats every this many metres. Must be a whole multiple of the
-     * dash and post spacing, so markings line up when the scenery moves.
-     */
-    sceneryPeriod: 240,
-    /** How far the road and scenery reach ahead of and behind their anchor, in metres. */
-    sceneryHalfLength: 600,
+    /** Distance between parallel streets, centre to centre, in metres. */
+    blockSize: 100,
+    /** Sidewalk width in metres. */
+    sidewalkWidth: 4,
+    /** Depth of the building lots along each street, in metres. */
+    lotDepth: 30,
+    /** City seed. The same seed always gives the same city. */
+    citySeed: 20261217,
+    /** Blocks are built this many blocks around the car in each direction (4 → 9 × 9 blocks). */
+    blockRadius: 4,
+    /** At most this many new blocks are built per frame while driving, so frames stay smooth. */
+    blocksPerFrame: 2,
+    /** Streets, sidewalks, trees and lamps reach this far around their anchor, in metres. */
+    streetHalfExtent: 500,
     /** Distance fog: starts at `fogNear` metres and hides everything past `fogFar`. */
     fogNear: 80,
     fogFar: 340,

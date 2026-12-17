@@ -23,6 +23,13 @@ export interface DebugSnapshot {
   /** The steering and throttle the car received last frame (keyboard and phone combined). */
   readonly driveSteer: number;
   readonly driveThrottle: number;
+  /** City blocks of buildings currently built around the car. */
+  readonly cityBlocks: number;
+  /** Physics steps in which the car touched a building, tree or lamp. */
+  readonly hits: number;
+  /** Draw calls and triangles of the last main-view render. */
+  readonly drawCalls: number;
+  readonly triangles: number;
 }
 
 declare global {
