@@ -41,12 +41,48 @@
       #input-chip[data-source="phone"] {
         background: rgba(39, 174, 96, 0.75);
       }
+      /* Car health under the FPS counter: green, amber below 60%, red below 30%. */
+      #health-box {
+        position: fixed;
+        top: 40px;
+        left: 8px;
+        width: 160px;
+        color: #e8edf2;
+        background: rgba(0, 0, 0, 0.5);
+        padding: 4px 8px 6px;
+        border-radius: 4px;
+        font-size: 13px;
+        pointer-events: none;
+      }
+      #health-track {
+        margin-top: 4px;
+        height: 6px;
+        border-radius: 3px;
+        background: rgba(255, 255, 255, 0.15);
+        overflow: hidden;
+      }
+      #health-bar {
+        height: 100%;
+        width: 100%;
+        background: #2ecc71;
+        transition: width 0.2s;
+      }
+      #health-box:has(#health[data-level="low"]) #health-bar {
+        background: #f39c12;
+      }
+      #health-box:has(#health[data-level="critical"]) #health-bar {
+        background: #e74c3c;
+      }
     </style>
   </head>
   <body>
     <div id="game"></div>
     <div id="fps">FPS: --</div>
     <div id="input-chip" data-source="keyboard">Keyboard</div>
+    <div id="health-box">
+      <div id="health" data-level="good">Health 100%</div>
+      <div id="health-track"><div id="health-bar"></div></div>
+    </div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

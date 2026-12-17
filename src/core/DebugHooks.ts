@@ -36,6 +36,14 @@ export interface DebugSnapshot {
   /** What the dashboard display shows. */
   readonly gear: string;
   readonly kmh: number;
+  /** Sideways slide speed (m/s), the turn signal, car health and crashes. */
+  readonly slide: number;
+  readonly indicator: string;
+  readonly health: number;
+  readonly wrecked: boolean;
+  readonly crashes: number;
+  /** Trees and posts knocked down in the loaded blocks. */
+  readonly fallen: number;
   /** City blocks of buildings currently built around the car. */
   readonly cityBlocks: number;
   /** Physics steps in which the car touched a building, tree or lamp. */

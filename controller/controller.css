@@ -220,8 +220,26 @@ body.is-driving {
 
 .controls__aux-row {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 10px;
+  grid-template-columns: 0.8fr 1fr 1fr 0.8fr;
+  gap: 8px;
+}
+
+/* Turn signal arrows: dim green outline; while on, the arrow flashes bright green. */
+.controls__aux--signal {
+  font-size: 22px;
+  background: #10261a;
+  border: 2px solid #1f5c38;
+  color: #2f6e48;
+}
+
+.controls__aux--signal.is-on {
+  border-color: #2ecc71;
+}
+
+.controls__aux--signal.is-lit {
+  background: #1f6b3f;
+  color: #8dffb8;
+  box-shadow: 0 0 14px #2ecc71;
 }
 
 .controls__aux {

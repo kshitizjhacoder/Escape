@@ -318,12 +318,26 @@ describe("gauges", () => {
     expect(cockpit.readout).toMatchObject({ gear: "R", kmh: 11 });
   });
 
-  it("lights the headlight, handbrake and horn warning lamps", () => {
+  it("lights the headlight, handbrake, horn, turn signal and damage lamps", () => {
     const { cockpit } = buildCockpit();
     expect(cockpit.readout).toMatchObject({ headlights: false, handbrake: false, horn: false });
-    cockpit.setIndicators({ headlights: true, handbrake: true, horn: true });
+    cockpit.setIndicators({
+      headlights: true,
+      handbrake: true,
+      horn: true,
+      signalLeft: true,
+      signalRight: false,
+      damaged: true,
+    });
     cockpit.setInstruments(10, 0);
-    expect(cockpit.readout).toMatchObject({ headlights: true, handbrake: true, horn: true });
+    expect(cockpit.readout).toMatchObject({
+      headlights: true,
+      handbrake: true,
+      horn: true,
+      signalLeft: true,
+      signalRight: false,
+      damaged: true,
+    });
   });
 
   it("reads reverse speed on the speedometer too", () => {

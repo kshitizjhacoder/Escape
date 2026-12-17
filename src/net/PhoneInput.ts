@@ -1,4 +1,5 @@
 import { NEUTRAL_INPUT, type VehicleInput } from "../vehicle/VehiclePhysics";
+import type { Indicator } from "../vehicle/TurnSignal";
 import { type DriveInput, INPUT } from "./protocol";
 
 /**
@@ -26,9 +27,9 @@ export class PhoneInput {
   }
 
   /** The phone's horn and lights buttons, both released if the phone is silent. */
-  readButtons(now: number): { horn: boolean; lights: boolean } {
-    if (!this.isFresh(now) || this.latest === null) return { horn: false, lights: false };
-    return { horn: this.latest.horn, lights: this.latest.lights };
+  readButtons(now: number): { horn: boolean; lights: boolean; indicator: Indicator } {
+    if (!this.isFresh(now) || this.latest === null) return { horn: false, lights: false, indicator: "off" };
+    return { horn: this.latest.horn, lights: this.latest.lights, indicator: this.latest.indicator };
   }
 
   /** The phone's controls as car input, or neutral if they are missing or too old. */

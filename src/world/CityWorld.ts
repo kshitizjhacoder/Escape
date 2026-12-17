@@ -15,7 +15,7 @@ import {
   SIDEWALK,
 } from "./CityLayout";
 import { facadeTexture } from "./FacadeTextures";
-import { GeometryBuilder, SURFACES, type Surface } from "./GeometryBuilder";
+import { GeometryBuilder, SURFACES, type Surface, type VertexRanges } from "./GeometryBuilder";
 import { hash3, seededRandom } from "./Random";
 import { type FurnitureDesign, LAMPS, plantingFor, TREES, treeSize } from "./StreetFurniture";
 
@@ -134,7 +134,9 @@ export function buildBlockGeometry(plan: BlockPlan, furniture: readonly PlacedFu
   for (const item of furniture) {
     // A little colour difference between neighbours, so a row of one kind does not look copied.
     b.shade = 0.9 + ((Math.abs(item.spot.x * 7 + item.spot.z * 13) % 10) / 10) * 0.2;
+    const start = b.mark();
     item.design.build(b, { x: item.spot.x - x, y: CURB_HEIGHT, z: item.spot.z - z, rotY: item.rotY, size: item.size });
+    b.furnitureRanges.push(b.rangesSince(start));
   }
   b.collide = true;
   b.shade = 1;
@@ -145,12 +147,30 @@ export function buildBlockGeometry(plan: BlockPlan, furniture: readonly PlacedFu
 const DAY = { sky: w.skyColor, sun: 1.0, sky_light: 0.75, glow: 0.15, fogNear: w.fogNear, fogFar: w.fogFar } as const;
 const NIGHT = { sky: 0x0c1526, sun: 0.1, sky_light: 0.16, glow: 1.6, fogNear: 40, fogFar: 260 } as const;
 
+/** A street tree or lamp of a built block, as far as knocking it over is concerned. */
+interface StandingItem {
+  /** Its trunk or post outline, the same object as in the block's colliders. */
+  readonly collider: Collider;
+  /** Where its vertices lie in each surface mesh of the block. */
+  readonly ranges: VertexRanges;
+  /** Foot of the trunk or post, block-local. */
+  readonly baseX: number;
+  readonly baseZ: number;
+  /** Trunk or post radius, in metres. */
+  readonly radius: number;
+  fallen: boolean;
+}
+
 interface LoadedBlock {
   readonly bi: number;
   readonly bj: number;
   readonly group: THREE.Group;
-  /** Everything solid in the block and on its sidewalks, in world metres. */
-  readonly colliders: readonly Collider[];
+  /** Everything solid in the block and on its sidewalks, in world metres. Knocked-over items are removed. */
+  readonly colliders: Collider[];
+  /** The block's street trees and lamps. */
+  readonly items: StandingItem[];
+  /** The block's mesh for each surface that has triangles. */
+  readonly meshes: Partial<Record<Surface, THREE.Mesh>>;
 }
 
 /**
@@ -275,6 +295,108 @@ export class CityWorld {
     return near;
   }
 
+  /** Street trees and lamps lying knocked over in the blocks built now. */
+  get fallenCount(): number {
+    let count = 0;
+    for (const block of this.blocks.values()) {
+      for (const item of block.items) if (item.fallen) count += 1;
+    }
+    return count;
+  }
+
+  /**
+   * Knock over a street tree or lamp post the car hit hard. `collider` is the one the collision
+   * reported; (dirX, dirZ) is the way the car was going, and the tree or post falls that way.
+   * Its outline is removed, so the car can drive on over it. Returns false if no standing tree or
+   * lamp has that outline. A block that is removed and built again later has it standing again.
+   */
+  knockDown(collider: Collider, dirX: number, dirZ: number): boolean {
+    const found = this.findItem(collider);
+    if (!found) return false;
+    const { block, item } = found;
+
+    const at = block.colliders.indexOf(item.collider);
+    if (at >= 0) block.colliders.splice(at, 1);
+    this.nearKey = "";
+    item.fallen = true;
+
+    // Fall direction d; if the car was standing still, fall away from the block centre.
+    let length = Math.hypot(dirX, dirZ);
+    let dx = dirX;
+    let dz = dirZ;
+    if (!(length > 1e-9)) {
+      dx = item.baseX;
+      dz = item.baseZ;
+      length = Math.hypot(dx, dz) || 1;
+    }
+    dx /= length;
+    dz /= length;
+    // Turn 90° about the level axis k = up × d through the foot: straight up becomes d.
+    // For a 90° turn, Rodrigues' formula gives v' = k × v + k (k · v).
+    const kx = dz;
+    const kz = -dx;
+    const turn = (v: Float32Array | number[], i: number, ox: number, oy: number, oz: number): [number, number, number] => {
+      const x = (v[i] as number) - ox;
+      const y = (v[i + 1] as number) - oy;
+      const z = (v[i + 2] as number) - oz;
+      const dot = kx * x + kz * z;
+      // k × v with k = (kx, 0, kz): (0·z − kz·y, kz·x − kx·z, kx·y − 0·x)
+      return [-kz * y + kx * dot, kz * x - kx * z, kx * y + kz * dot];
+    };
+    // Rest the trunk on the asphalt rather than half sunk in it.
+    const lift = Math.max(0, item.radius + 0.02 - CURB_HEIGHT);
+
+    for (const surface of SURFACES) {
+      const [first, end] = item.ranges[surface];
+      const mesh = block.meshes[surface];
+      if (end <= first || !mesh) continue;
+      const geometry = mesh.geometry;
+      const position = geometry.getAttribute("position") as THREE.BufferAttribute;
+      const normal = geometry.getAttribute("normal") as THREE.BufferAttribute;
+      const p = position.array as Float32Array;
+      const n = normal.array as Float32Array;
+      for (let i = first * 3; i < end * 3; i += 3) {
+        const [px, py, pz] = turn(p, i, item.baseX, CURB_HEIGHT, item.baseZ);
+        p[i] = px + item.baseX;
+        p[i + 1] = py + CURB_HEIGHT + lift;
+        p[i + 2] = pz + item.baseZ;
+        const [nx, ny, nz] = turn(n, i, 0, 0, 0);
+        n[i] = nx;
+        n[i + 1] = ny;
+        n[i + 2] = nz;
+      }
+      position.needsUpdate = true;
+      normal.needsUpdate = true;
+      geometry.computeBoundingSphere();
+      geometry.computeBoundingBox();
+    }
+    return true;
+  }
+
+  /** The block and standing tree or lamp that own a collider: the same object, else one at the same spot. */
+  private findItem(collider: Collider): { block: LoadedBlock; item: StandingItem } | null {
+    for (const block of this.blocks.values()) {
+      for (const item of block.items) {
+        if (!item.fallen && item.collider === collider) return { block, item };
+      }
+    }
+    if (collider.kind !== "circle") return null;
+    for (const block of this.blocks.values()) {
+      for (const item of block.items) {
+        const c = item.collider;
+        if (
+          !item.fallen &&
+          c.kind === "circle" &&
+          Math.abs(c.x - collider.x) < 1e-6 &&
+          Math.abs(c.z - collider.z) < 1e-6
+        ) {
+          return { block, item };
+        }
+      }
+    }
+    return null;
+  }
+
   /** Keep the city around the car. Call once per frame. */
   update(carX: number, carZ: number): void {
     this.ground.position.set(carX, 0, carZ);
@@ -325,19 +447,37 @@ export class CityWorld {
         ? { kind: "box", minX: c.minX + x, maxX: c.maxX + x, minZ: c.minZ + z, maxZ: c.maxZ + z }
         : { kind: "circle", x: c.x + x, z: c.z + z, r: c.r },
     );
-    for (const item of furniture) {
-      colliders.push({ kind: "circle", x: item.spot.x, z: item.spot.z, r: item.radius });
-    }
+    const items: StandingItem[] = [];
+    furniture.forEach((item, index) => {
+      const collider: Collider = {
+        kind: "circle",
+        x: item.spot.x,
+        z: item.spot.z,
+        r: item.radius,
+        what: item.spot.kind === "tree" ? "tree" : "pole",
+      };
+      colliders.push(collider);
+      const ranges = builder.furnitureRanges[index];
+      if (ranges) {
+        items.push({ collider, ranges, baseX: item.spot.x - x, baseZ: item.spot.z - z, radius: item.radius, fallen: false });
+      }
+    });
     group.position.set(x, 0, z);
+    const meshes: Partial<Record<Surface, THREE.Mesh>> = {};
     for (const surface of SURFACES) {
       const geometry = builder.toGeometry(surface);
-      if (geometry) group.add(new THREE.Mesh(geometry, this.materials[surface]));
+      if (geometry) {
+        const mesh = new THREE.Mesh(geometry, this.materials[surface]);
+        mesh.name = surface;
+        meshes[surface] = mesh;
+        group.add(mesh);
+      }
     }
     group.updateMatrixWorld(true);
     group.matrixAutoUpdate = false;
     for (const child of group.children) child.matrixAutoUpdate = false;
     this.blockRoot.add(group);
-    const block: LoadedBlock = { bi, bj, group, colliders };
+    const block: LoadedBlock = { bi, bj, group, colliders, items, meshes };
     this.blocks.set(`${bi},${bj}`, block);
     return block;
   }

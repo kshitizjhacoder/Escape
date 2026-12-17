@@ -23,6 +23,9 @@ export interface Facade {
   readonly floorHeight: number;
 }
 
+/** Where one part's vertices lie in each surface: [first, end) vertex indices (empty if first equals end). */
+export type VertexRanges = Readonly<Record<Surface, readonly [number, number]>>;
+
 type V3 = readonly [number, number, number];
 type UV = readonly [number, number];
 
@@ -56,6 +59,12 @@ export class GeometryBuilder {
 
   /** When false, parts are drawn but not recorded as solid (their outline is added elsewhere). */
   collide = true;
+
+  /**
+   * Where each street tree or lamp of a block lies in the vertex arrays, in the order they were
+   * built (filled by `buildBlockGeometry`), so one can be moved later, e.g. knocked over.
+   */
+  readonly furnitureRanges: VertexRanges[] = [];
 
   private readonly buffers: Record<Surface, Buffers> = {
     plain: emptyBuffers(),
@@ -215,6 +224,20 @@ export class GeometryBuilder {
         this.tri(s, bl, br, top, [u0, 0], [u1, 0], [(u0 + u1) / 2, up]);
       }
     }
+  }
+
+  /** How many vertices each surface has so far. Take one before and one after a part to know where it lies. */
+  mark(): Record<Surface, number> {
+    const counts = {} as Record<Surface, number>;
+    for (const s of SURFACES) counts[s] = this.vertexCount(s);
+    return counts;
+  }
+
+  /** The vertices written per surface since `start` (a `mark()`), as [first, end) vertex indices. */
+  rangesSince(start: Readonly<Record<Surface, number>>): VertexRanges {
+    const ranges = {} as Record<Surface, readonly [number, number]>;
+    for (const s of SURFACES) ranges[s] = [start[s], this.vertexCount(s)];
+    return ranges;
   }
 
   /** Number of vertices written for a surface (three per triangle). */

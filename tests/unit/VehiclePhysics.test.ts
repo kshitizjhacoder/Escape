@@ -203,3 +203,58 @@ describe("stepVehicle: frame-rate independence and input handling", () => {
     expect(before).toEqual(snapshot);
   });
 });
+
+describe("stepVehicle: handbrake skid (rear wheels locked)", () => {
+  const cruising: VehicleState = { ...REST_STATE, speed: 20 };
+  /** Angle between where the car points and where it is actually going, in radians. */
+  const slipAngle = (s: VehicleState): number => Math.atan2(Math.abs(s.slide ?? 0), Math.abs(s.speed));
+
+  it("keeps the car gripping (no slide) in a normal full-lock turn", () => {
+    let s = cruising;
+    let worst = 0;
+    for (let i = 0; i < 120; i += 1) {
+      s = stepVehicle(s, { ...NEUTRAL_INPUT, throttle: 0.5, steer: 1 }, DT);
+      worst = Math.max(worst, Math.abs(s.slide ?? 0));
+    }
+    expect(worst).toBe(0);
+  });
+
+  it("swings the tail out: with the handbrake and steering the car slides sideways", () => {
+    const s = run(cruising, { ...NEUTRAL_INPUT, steer: 1, handbrake: true }, 0.6);
+    expect(Math.abs(s.slide ?? 0)).toBeGreaterThan(3);
+    // Turning right, the momentum carries on to the car's left.
+    expect(s.slide ?? 0).toBeLessThan(0);
+    expect(slipAngle(s)).toBeGreaterThan(15 * (Math.PI / 180));
+  });
+
+  it("goes where the momentum carries it, not where the car points", () => {
+    const before = cruising;
+    const s = stepVehicle(run(before, { ...NEUTRAL_INPUT, steer: 1, handbrake: true }, 0.6), NEUTRAL_INPUT, DT);
+    const next = stepVehicle(s, { ...NEUTRAL_INPUT, handbrake: true }, DT);
+    const travel = Math.atan2(next.x - s.x, -(next.z - s.z));
+    expect(Math.abs(travel - s.heading)).toBeGreaterThan(0.1);
+  });
+
+  it("gets grip back after the handbrake is let go", () => {
+    const sliding = run(cruising, { ...NEUTRAL_INPUT, steer: 1, handbrake: true }, 0.6);
+    const recovered = run(sliding, NEUTRAL_INPUT, 1.5);
+    expect(recovered.slide ?? 0).toBe(0);
+  });
+
+  it("stops less hard than the foot brake, because only the rear wheels are locked", () => {
+    const hand = run(cruising, { ...NEUTRAL_INPUT, handbrake: true }, 1);
+    const foot = run(cruising, FULL_BRAKE, 1);
+    expect(hand.speed).toBeGreaterThan(foot.speed);
+    expect(hand.speed).toBeLessThan(run(cruising, NEUTRAL_INPUT, 1).speed);
+  });
+
+  it("never gains energy from sliding", () => {
+    let s = cruising;
+    const total = (v: VehicleState): number => Math.hypot(v.speed, v.slide ?? 0);
+    for (let i = 0; i < 240; i += 1) {
+      const next = stepVehicle(s, { ...NEUTRAL_INPUT, steer: i < 60 ? 1 : -1, handbrake: i < 120 }, DT);
+      expect(total(next)).toBeLessThanOrEqual(total(s) + 1e-9);
+      s = next;
+    }
+  });
+});

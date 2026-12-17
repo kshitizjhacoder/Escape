@@ -1,4 +1,5 @@
 import type { DriveInput } from "../src/net/protocol";
+import { BLINK_PERIOD_MS, TurnSignal } from "../src/vehicle/TurnSignal";
 import { steerFromDrag, WHEEL_VISUAL_DEGREES } from "./controls";
 
 export interface ControlElements {
@@ -9,6 +10,8 @@ export interface ControlElements {
   readonly handbrake: HTMLElement;
   readonly horn: HTMLElement;
   readonly lights: HTMLElement;
+  readonly signalLeft: HTMLElement;
+  readonly signalRight: HTMLElement;
 }
 
 type Pedal = "gas" | "brake" | "handbrake" | "horn" | "lights";
@@ -20,6 +23,9 @@ type Pedal = "gas" | "brake" | "handbrake" | "horn" | "lights";
  *   returns the wheel to straight ahead.
  * - Gas, brake, handbrake, horn and lights are held: pressed while a finger is on them.
  *   (The game switches the headlights each time the lights button goes down.)
+ * - The arrow buttons work the turn signal: tap one to flash that side, tap again to stop.
+ *   The signal stops by itself when the wheel comes back after the turn, and the arrow
+ *   flashes on the phone while it is on.
  *
  * Every control lets go when its finger lifts or is cancelled, and everything lets go when
  * the page is hidden or loses focus, so a control can never stay stuck on.
@@ -31,6 +37,8 @@ export class TouchControls {
   private steering = 0;
   private readonly pedalPointers = new Map<number, Pedal>();
   private enabled = false;
+  private readonly signal = new TurnSignal();
+  private blinkTimer: number | null = null;
 
   constructor(
     private readonly els: ControlElements,
@@ -46,6 +54,18 @@ export class TouchControls {
     ] as const) {
       el.addEventListener("pointerdown", (event) => this.onPedalDown(event, pedal));
     }
+    for (const [side, el] of [
+      ["left", els.signalLeft],
+      ["right", els.signalRight],
+    ] as const) {
+      el.addEventListener("pointerdown", (event) => {
+        if (!this.enabled) return;
+        event.preventDefault();
+        this.signal.press(side, performance.now());
+        if ("vibrate" in navigator) navigator.vibrate(15);
+        this.emit();
+      });
+    }
     window.addEventListener("pointermove", this.onMove);
     window.addEventListener("pointerup", this.onUp);
     window.addEventListener("pointercancel", this.onUp);
@@ -54,7 +74,7 @@ export class TouchControls {
       if (document.hidden) this.releaseAll();
     });
     // Stop long-press menus and text selection on the controls.
-    for (const el of [els.steerPad, els.gas, els.brake, els.handbrake, els.horn, els.lights]) {
+    for (const el of [els.steerPad, els.gas, els.brake, els.handbrake, els.horn, els.lights, els.signalLeft, els.signalRight]) {
       el.addEventListener("contextmenu", (event) => event.preventDefault());
     }
   }
@@ -68,6 +88,7 @@ export class TouchControls {
       handbrake: pedals.has("handbrake"),
       horn: pedals.has("horn"),
       lights: pedals.has("lights"),
+      indicator: this.signal.state,
     };
   }
 
@@ -81,6 +102,7 @@ export class TouchControls {
     this.steerPointer = null;
     this.steering = 0;
     this.pedalPointers.clear();
+    this.signal.set("off", performance.now());
     this.emit();
   };
 
@@ -120,6 +142,8 @@ export class TouchControls {
   };
 
   private emit(): void {
+    // Straightening the wheel after a turn switches the signal off.
+    this.signal.update(this.steering, performance.now());
     const s = this.state;
     this.els.wheel.style.transform = `rotate(${s.steering * WHEEL_VISUAL_DEGREES}deg)`;
     this.els.steerPad.classList.toggle("is-active", this.steerPointer !== null);
@@ -128,6 +152,27 @@ export class TouchControls {
     this.els.handbrake.classList.toggle("is-pressed", s.handbrake);
     this.els.horn.classList.toggle("is-pressed", s.horn);
     this.els.lights.classList.toggle("is-pressed", s.lights);
+    this.els.signalLeft.classList.toggle("is-on", s.indicator === "left");
+    this.els.signalRight.classList.toggle("is-on", s.indicator === "right");
+    this.flash(s.indicator !== "off");
     this.onChange(s);
+  }
+
+  /** Flash the active arrow in step with the signal, as the dashboard does. */
+  private flash(on: boolean): void {
+    if (!on) {
+      if (this.blinkTimer !== null) window.clearInterval(this.blinkTimer);
+      this.blinkTimer = null;
+      this.els.signalLeft.classList.remove("is-lit");
+      this.els.signalRight.classList.remove("is-lit");
+      return;
+    }
+    const paint = (): void => {
+      const lit = this.signal.lampOn(performance.now());
+      this.els.signalLeft.classList.toggle("is-lit", lit && this.signal.state === "left");
+      this.els.signalRight.classList.toggle("is-lit", lit && this.signal.state === "right");
+    };
+    paint();
+    if (this.blinkTimer === null) this.blinkTimer = window.setInterval(paint, BLINK_PERIOD_MS / 14);
   }
 }

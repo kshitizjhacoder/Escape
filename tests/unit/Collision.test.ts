@@ -83,11 +83,12 @@ describe("contact tests", () => {
 describe("hitting things", () => {
   it("does nothing when nothing is touched", () => {
     const s = { ...REST_STATE, speed: 10 };
-    expect(resolveCollisions(s, [WALL_AHEAD])).toEqual({ state: s, hit: false, impact: 0 });
-    expect(resolveCollisions(s, [])).toEqual({ state: s, hit: false, impact: 0 });
+    const none = { state: s, hit: false, impact: 0, damage: 0, what: null, knockedDown: null };
+    expect(resolveCollisions(s, [WALL_AHEAD])).toEqual(none);
+    expect(resolveCollisions(s, [])).toEqual(none);
   });
 
-  it("stops the car at a wall at full throttle: it never goes through, and bounces back a little", () => {
+  it("stops the car at a wall at full throttle: it never goes through", () => {
     const { state, hits, worstOverlap } = drive(REST_STATE, [WALL_AHEAD], 6);
     expect(hits).toBeGreaterThan(0);
     expect(worstOverlap).toBe(false);
@@ -96,13 +97,14 @@ describe("hitting things", () => {
     expect(Math.abs(state.speed)).toBeLessThan(3);
   });
 
-  it("bounces back on a head-on hit, and loses speed", () => {
+  it("stops dead on a head-on hit into a building, and takes damage", () => {
     const touching: VehicleState = { ...REST_STATE, z: WALL_AHEAD.kind === "box" ? WALL_AHEAD.maxZ + 2.1 : 0, speed: 20 };
     const r = resolveCollisions(touching, [WALL_AHEAD]);
     expect(r.hit).toBe(true);
-    expect(r.state.speed).toBeLessThan(0);
-    expect(r.state.speed).toBeGreaterThan(-20 * 0.25);
+    expect(r.what).toBe("building");
+    expect(r.state.speed).toBe(0);
     expect(r.impact).toBeGreaterThan(15);
+    expect(r.damage).toBeGreaterThan(40);
   });
 
   it("slides along a wall on a glancing hit, keeping most of its speed", () => {

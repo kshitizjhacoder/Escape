@@ -16,6 +16,8 @@ const GAME_KEYS = new Set([
   "KeyH",
   "KeyL",
   "KeyN",
+  "KeyQ",
+  "KeyE",
 ]);
 
 /**
@@ -67,6 +69,13 @@ export class InputManager {
   /** True once per press of N (day or night). */
   consumeNightToggle(): boolean {
     return this.pressed.delete("KeyN");
+  }
+
+  /** "left" once per press of Q, "right" once per press of E (turn signals), else null. */
+  consumeSignalPress(): "left" | "right" | null {
+    if (this.pressed.delete("KeyQ")) return "left";
+    if (this.pressed.delete("KeyE")) return "right";
+    return null;
   }
 
   /** True once per press of R. Reading it clears the request. */

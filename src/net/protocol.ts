@@ -1,3 +1,4 @@
+import { type Indicator, INDICATORS } from "../vehicle/TurnSignal";
 /**
  * Messages between the game page (host), the phone (controller) and the local server.
  * Shared by all three, so a change here is checked everywhere by the type checker.
@@ -68,7 +69,8 @@ export type Signal =
 /**
  * The phone's controls. Steering -1 (full left) to 1 (full right); throttle and brake 0 to 1.
  * `horn` and `lights` are buttons, true while held; the game switches the headlights each
- * time the lights button goes down.
+ * time the lights button goes down. `indicator` is the phone's turn signal ("off", "left" or
+ * "right"); the phone runs the signal itself and sends its state.
  */
 export interface DriveInput {
   readonly steering: number;
@@ -77,6 +79,7 @@ export interface DriveInput {
   readonly handbrake: boolean;
   readonly horn: boolean;
   readonly lights: boolean;
+  readonly indicator: Indicator;
 }
 
 export const NEUTRAL_DRIVE: DriveInput = {
@@ -86,6 +89,7 @@ export const NEUTRAL_DRIVE: DriveInput = {
   handbrake: false,
   horn: false,
   lights: false,
+  indicator: "off",
 };
 
 /** Shown on the phone when it is refused because it is on another network. */
@@ -189,10 +193,11 @@ export function clampDrive(input: DriveInput): DriveInput {
     handbrake: input.handbrake,
     horn: input.horn,
     lights: input.lights,
+    indicator: input.indicator,
   };
 }
 
-const INPUT_KEYS = ["type", "seq", "steering", "throttle", "brake", "handbrake", "horn", "lights"];
+const INPUT_KEYS = ["type", "seq", "steering", "throttle", "brake", "handbrake", "horn", "lights", "indicator"];
 
 /** Check the driving fields of an input message. Returns them clamped, or null if any is wrong. */
 export function parseDriveFields(record: Record<string, unknown>): DriveInput | null {
@@ -202,7 +207,8 @@ export function parseDriveFields(record: Record<string, unknown>): DriveInput | 
     isFiniteNumber(record.brake) &&
     typeof record.handbrake === "boolean" &&
     typeof record.horn === "boolean" &&
-    typeof record.lights === "boolean"
+    typeof record.lights === "boolean" &&
+    INDICATORS.includes(record.indicator as Indicator)
   ) {
     return clampDrive({
       steering: record.steering,
@@ -211,6 +217,7 @@ export function parseDriveFields(record: Record<string, unknown>): DriveInput | 
       handbrake: record.handbrake,
       horn: record.horn,
       lights: record.lights,
+      indicator: record.indicator as Indicator,
     });
   }
   return null;

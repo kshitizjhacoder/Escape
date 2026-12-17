@@ -1,5 +1,6 @@
 import { GameConfig } from "../core/GameConfig";
 import type { VehicleState } from "../vehicle/VehiclePhysics";
+import { impactResponse, type Obstacle } from "./AccidentImpact";
 
 /** A solid upright box seen from above (buildings, walls, pillars), in world metres. */
 export interface BoxCollider {
@@ -8,6 +9,8 @@ export interface BoxCollider {
   readonly maxX: number;
   readonly minZ: number;
   readonly maxZ: number;
+  /** What it is, for the crash rules. Missing means a building. */
+  readonly what?: Obstacle;
 }
 
 /** A solid upright cylinder seen from above (tree trunks, lamp posts, tanks, columns). */
@@ -16,6 +19,8 @@ export interface CircleCollider {
   readonly x: number;
   readonly z: number;
   readonly r: number;
+  /** What it is, for the crash rules. Missing means a building (a column or a tank). */
+  readonly what?: Obstacle;
 }
 
 export type Collider = BoxCollider | CircleCollider;
@@ -87,21 +92,31 @@ export interface CollisionResult {
   readonly state: VehicleState;
   /** True if the car touched anything this step. */
   readonly hit: boolean;
-  /** Speed lost into the obstacle, in m/s (0 for a light touch). */
+  /** Speed into the obstacle at the moment of impact, in m/s (0 for a light touch). */
   readonly impact: number;
+  /** Health lost in this step. */
+  readonly damage: number;
+  /** What was hit (the deepest contact), or null. */
+  readonly what: Obstacle | null;
+  /** The tree or post knocked down this step, for the world to remove; otherwise null. */
+  readonly knockedDown: Collider | null;
 }
 
-/** Head-on hits (more than this share of the speed goes into the obstacle) bounce the car back a little. */
-const HEAD_ON = 0.75;
-const BOUNCE = 0.2;
+const NO_HIT = { hit: false, impact: 0, damage: 0, what: null, knockedDown: null } as const;
 
 /**
  * Keep the car out of solid things. Pushes the body out of every collider it overlaps, then
- * changes the speed: a glancing hit keeps the part of the speed along the wall (the car slides),
- * a head-on hit stops the car and bounces it back slightly. Pure: returns a new state.
+ * applies the crash rules (`AccidentImpact.ts`) for the deepest contact: buildings and cars
+ * stop the car (a light scrape slides along), trees and posts slow it and throw it aside.
+ * `wasTouching` is true when the car was already touching something last step, so a
+ * continuing contact is not counted as a new crash. Pure: returns a new state.
  */
-export function resolveCollisions(state: VehicleState, colliders: readonly Collider[]): CollisionResult {
-  if (colliders.length === 0) return { state, hit: false, impact: 0 };
+export function resolveCollisions(
+  state: VehicleState,
+  colliders: readonly Collider[],
+  wasTouching = false,
+): CollisionResult {
+  if (colliders.length === 0) return { state, ...NO_HIT };
 
   let x = state.x;
   let z = state.z;
@@ -110,6 +125,8 @@ export function resolveCollisions(state: VehicleState, colliders: readonly Colli
   let nx = 0;
   let nz = 0;
   let deepest = 0;
+  let what: Obstacle = "building";
+  let struck: Collider | null = null;
 
   // A few passes, so pushing out of one thing into another (a corner) settles.
   for (let pass = 0; pass < 4; pass += 1) {
@@ -131,26 +148,23 @@ export function resolveCollisions(state: VehicleState, colliders: readonly Colli
           deepest = contact.depth;
           nx = contact.nx;
           nz = contact.nz;
+          what = c.what ?? "building";
+          struck = c;
         }
       }
     }
     if (!moved) break;
   }
 
-  if (!hit) return { state, hit: false, impact: 0 };
+  if (!hit) return { state, ...NO_HIT };
 
-  let speed = state.speed;
-  let impact = 0;
-  if (Math.abs(speed) > 0) {
-    // Direction of travel (backwards when reversing).
-    const sign = Math.sign(speed);
-    const vx = Math.sin(state.heading) * sign;
-    const vz = -Math.cos(state.heading) * sign;
-    const into = -(vx * nx + vz * nz);
-    if (into > 0) {
-      impact = Math.abs(speed) * into;
-      speed = into > HEAD_ON ? -speed * BOUNCE : speed * (1 - into);
-    }
-  }
-  return { state: { ...state, x, z, speed }, hit: true, impact };
+  const response = impactResponse({ ...state, x, z }, nx, nz, what, !wasTouching);
+  return {
+    state: response.state,
+    hit: true,
+    impact: response.impact,
+    damage: response.damage,
+    what,
+    knockedDown: response.breaks ? struck : null,
+  };
 }

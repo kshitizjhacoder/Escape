@@ -28,7 +28,8 @@ function same(a: DriveInput, b: DriveInput): boolean {
     a.brake === b.brake &&
     a.handbrake === b.handbrake &&
     a.horn === b.horn &&
-    a.lights === b.lights
+    a.lights === b.lights &&
+    a.indicator === b.indicator
   );
 }
 

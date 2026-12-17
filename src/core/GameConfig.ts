@@ -36,8 +36,15 @@ export const GameConfig = {
     engineAccel: 8,
     /** Braking deceleration in m/s² when the brake is held while moving forward. */
     brakeDecel: 16,
-    /** Handbrake deceleration in m/s² (applied in the direction of travel). */
-    handbrakeDecel: 11,
+    /**
+     * Handbrake deceleration in m/s². It locks only the rear wheels, so it slows the car less
+     * than the foot brake (all four wheels).
+     */
+    handbrakeDecel: 7,
+    /** How fast gripping tyres cancel a sideways slide, in m/s². */
+    tyreGrip: 14,
+    /** The same with the rear wheels locked by the handbrake: the tail steps out and the car slides. */
+    lockedRearGrip: 2.5,
     /** Constant rolling resistance in m/s². */
     rollingResistance: 0.4,
     /** Quadratic drag coefficient in 1/m. Deceleration = drag × speed². */
@@ -49,7 +56,7 @@ export const GameConfig = {
     /** Distance between front and rear axles in metres. */
     wheelbase: 2.6,
     /** Extra yaw multiplier while the handbrake is held, for drift feel. */
-    handbrakeYawBoost: 1.5,
+    handbrakeYawBoost: 1.8,
     /**
      * Tyre grip limit: largest sideways acceleration in m/s² (about 0.9 g).
      * Caps the turn rate at speed so steering is not twitchy. The handbrake may exceed it by handbrakeYawBoost.

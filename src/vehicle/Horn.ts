@@ -1,4 +1,5 @@
 import { GameConfig } from "../core/GameConfig";
+import { audioContext } from "./CarAudio";
 
 /**
  * The car horn, made with the browser's Web Audio: two buzzy notes a major third apart through
@@ -33,9 +34,8 @@ export class Horn {
   /** Build the sound graph the first time the horn is pressed. Returns null where there is no audio. */
   private ensureAudio(): GainNode | null {
     if (this.gain) return this.gain;
-    const AudioCtor = typeof window !== "undefined" ? window.AudioContext : undefined;
-    if (!AudioCtor) return null;
-    const context = new AudioCtor();
+    const context = audioContext();
+    if (!context) return null;
     const gain = context.createGain();
     gain.gain.value = 0;
     const filter = context.createBiquadFilter();

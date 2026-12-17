@@ -15,6 +15,12 @@ export interface VehicleState {
   readonly z: number;
   readonly heading: number;
   readonly speed: number;
+  /**
+   * Sideways speed in m/s (positive slides to the car's right). Near zero while the tyres
+   * grip; the handbrake locks the rear wheels, the tail steps out and the car slides.
+   * Missing means zero.
+   */
+  readonly slide?: number;
 }
 
 export interface VehicleInput {
@@ -121,14 +127,34 @@ export function stepVehicle(
     const maxYawRate = (c.maxLateralAccel * gripScale) / Math.abs(v);
     yawRate = clamp(yawRate, -maxYawRate, maxYawRate);
   }
-  const heading = state.heading + yawRate * dt;
+  const turn = yawRate * dt;
+  const heading = state.heading + turn;
 
-  // Move along the heading using the average speed over the step.
-  const distance = ((v + next) / 2) * dt;
+  // Skid. The car's momentum does not turn with the body: after the body turns by `turn`,
+  // part of the forward speed now points sideways (and part of the sideways speed forwards).
+  // Gripping tyres then cancel the sideways speed. With the handbrake the rear wheels are
+  // locked and grip far less, so the sideways speed builds up and the car slides; when the
+  // handbrake is let go, grip returns and the car straightens out over a moment.
+  const slideBefore = state.slide ?? 0;
+  let forward = next * Math.cos(turn) + slideBefore * Math.sin(turn);
+  let slide = slideBefore * Math.cos(turn) - next * Math.sin(turn);
+  const grip = (input.handbrake ? c.lockedRearGrip : c.tyreGrip) * dt;
+  slide = Math.abs(slide) <= grip ? 0 : slide - Math.sign(slide) * grip;
+  // Rotating speed into a slide must never speed the car up overall.
+  if (Math.abs(forward) > Math.abs(next)) forward = next;
+  if (Math.abs(forward) < 1e-9) forward = 0;
+
+  // Move using the average forward speed over the step, plus the slide.
+  const distance = ((v + forward) / 2) * dt;
+  const sideways = ((slideBefore + slide) / 2) * dt;
+  const fx = Math.sin(heading);
+  const fz = -Math.cos(heading);
+  // The car's right is (cos h, sin h): heading 0 faces -Z, so its right is +X.
   return {
-    x: state.x + distance * Math.sin(heading),
-    z: state.z - distance * Math.cos(heading),
+    x: state.x + distance * fx + sideways * Math.cos(heading),
+    z: state.z + distance * fz + sideways * Math.sin(heading),
     heading,
-    speed: next,
+    speed: forward,
+    slide,
   };
 }

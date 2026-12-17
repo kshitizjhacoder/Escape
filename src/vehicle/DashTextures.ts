@@ -154,9 +154,23 @@ export interface DashReadout {
   readonly headlights: boolean;
   readonly handbrake: boolean;
   readonly horn: boolean;
+  /** Turn signal lamps, lit at this moment (they flash). */
+  readonly signalLeft: boolean;
+  readonly signalRight: boolean;
+  /** Damage warning: the car is badly damaged. */
+  readonly damaged: boolean;
 }
 
-export const BLANK_READOUT: DashReadout = { gear: "N", kmh: 0, headlights: false, handbrake: false, horn: false };
+export const BLANK_READOUT: DashReadout = {
+  gear: "N",
+  kmh: 0,
+  headlights: false,
+  handbrake: false,
+  horn: false,
+  signalLeft: false,
+  signalRight: false,
+  damaged: false,
+};
 
 /** The digital display between the dials. Redrawn only when what it shows changes. */
 export class DashDisplay {
@@ -178,7 +192,16 @@ export class DashDisplay {
 
   show(readout: DashReadout): void {
     this.current = readout;
-    const key = `${readout.gear}|${readout.kmh}|${readout.headlights}|${readout.handbrake}|${readout.horn}`;
+    const key = [
+      readout.gear,
+      readout.kmh,
+      readout.headlights,
+      readout.handbrake,
+      readout.horn,
+      readout.signalLeft,
+      readout.signalRight,
+      readout.damaged,
+    ].join("|");
     if (key === this.shown) return;
     this.shown = key;
     const ctx = this.ctx;
@@ -209,11 +232,45 @@ export class DashDisplay {
     ctx.font = "18px system-ui, sans-serif";
     ctx.fillText("km/h", 242, 112);
 
-    // Warning lights along the bottom: headlights (green), handbrake (red), horn (amber).
-    this.headlightIcon(ctx, 30, 144, readout.headlights);
+    // Lamps along the bottom: left arrow, headlights (green), handbrake (red), horn (amber), right arrow.
+    this.arrowIcon(ctx, 22, 144, -1, readout.signalLeft);
+    this.headlightIcon(ctx, 76, 144, readout.headlights);
     this.handbrakeIcon(ctx, 128, 144, readout.handbrake);
-    this.hornIcon(ctx, 220, 144, readout.horn);
+    this.hornIcon(ctx, 176, 144, readout.horn);
+    this.arrowIcon(ctx, 234, 144, 1, readout.signalRight);
+    // Damage warning (red triangle) at the top, between the gear and the speed.
+    this.warningIcon(ctx, 128, 26, readout.damaged);
     this.texture.needsUpdate = true;
+  }
+
+  /** A turn signal arrow pointing left (-1) or right (1), bright green while lit. */
+  private arrowIcon(ctx: CanvasRenderingContext2D, x: number, y: number, dir: -1 | 1, on: boolean): void {
+    ctx.fillStyle = on ? "#3dff7f" : "#1f3140";
+    ctx.beginPath();
+    ctx.moveTo(x + dir * 16, y);
+    ctx.lineTo(x + dir * 2, y - 13);
+    ctx.lineTo(x + dir * 2, y - 6);
+    ctx.lineTo(x - dir * 14, y - 6);
+    ctx.lineTo(x - dir * 14, y + 6);
+    ctx.lineTo(x + dir * 2, y + 6);
+    ctx.lineTo(x + dir * 2, y + 13);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  private warningIcon(ctx: CanvasRenderingContext2D, x: number, y: number, on: boolean): void {
+    if (!on) return;
+    ctx.fillStyle = "#ff4433";
+    ctx.beginPath();
+    ctx.moveTo(x, y - 14);
+    ctx.lineTo(x + 15, y + 12);
+    ctx.lineTo(x - 15, y + 12);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = "#04101a";
+    ctx.font = "bold 18px system-ui, sans-serif";
+    ctx.textAlign = "center";
+    ctx.fillText("!", x, y + 3);
   }
 
   private headlightIcon(ctx: CanvasRenderingContext2D, x: number, y: number, on: boolean): void {
