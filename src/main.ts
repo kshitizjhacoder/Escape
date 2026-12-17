@@ -52,11 +52,18 @@ function start(): void {
   view.camera.lookAt(0, 0.5, 0);
 
   const loop = new FixedTimestepLoop(GameConfig.physicsStep, GameConfig.maxFrameTime);
-  let lastTime = performance.now();
+  // Start times are set from the first animation-frame timestamp, not from
+  // performance.now(), which can be later than that timestamp and would give
+  // a negative frame time.
+  let lastTime: number | null = null;
   let fpsFrames = 0;
-  let fpsWindowStart = lastTime;
+  let fpsWindowStart = 0;
 
   const frame = (now: number): void => {
+    if (lastTime === null) {
+      lastTime = now;
+      fpsWindowStart = now;
+    }
     const frameSeconds = (now - lastTime) / 1000;
     lastTime = now;
 
