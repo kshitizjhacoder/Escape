@@ -61,6 +61,8 @@ export const GameConfig = {
     basePitch: -0.05,
     /** Driver eye position along the car's length (negative is forward), in metres. */
     eyeForward: -0.35,
+    /** Driver seat offset across the car in metres. Negative is left: the car is left-hand drive. */
+    eyeSide: -0.37,
     /** Largest look-around angle to either side in radians (about 69 degrees). */
     maxLookYaw: 1.2,
     /** How fast the look-around turns, in radians per second. */
@@ -75,5 +77,32 @@ export const GameConfig = {
     swayRate: 8,
     /** Steering wheel rotation at full lock, in radians. */
     wheelMaxRotation: 2.6,
+    /**
+     * Gauge needle angle at zero, in radians (pointing lower-left). Full scale is the negative
+     * of this (lower-right), so the needle sweeps clockwise through the top of the dial.
+     */
+    needleSweep: 2.36,
+  },
+
+  /**
+   * Rear-view and side mirrors. One small rear-facing camera renders to a texture every
+   * few frames; each mirror shows its own slice of that image. This costs one extra small
+   * render instead of three.
+   */
+  mirrors: {
+    /** Mirror texture size in pixels. Aspect 4:1 to cover the rear and both sides. */
+    textureWidth: 512,
+    textureHeight: 128,
+    /** Vertical field of view of the rear camera in degrees (about 94 degrees across). */
+    fov: 30,
+    /** How far the mirrors can see, in metres. */
+    far: 400,
+    /** Render the mirror view once every this many frames (2 = 30 Hz at 60 FPS). */
+    updateEveryFrames: 2,
+    /** Rear camera position on the car, in metres: height and distance behind the centre. */
+    cameraHeight: 1.25,
+    cameraBack: 0.9,
+    /** Rear camera tilt in radians. Slightly down, so the mirrors show road, not sky. */
+    cameraPitch: -0.04,
   },
 } as const;

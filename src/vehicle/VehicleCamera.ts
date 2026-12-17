@@ -17,10 +17,11 @@ export class VehicleCamera {
     camera.rotation.order = "YXZ";
   }
 
-  /** Attach the camera to the car at the driver's eye position. */
+  /** Attach the camera to the car at the driver's eye position (left seat: left-hand drive). */
   mountTo(car: THREE.Object3D): void {
+    const c = GameConfig.cockpit;
     car.add(this.camera);
-    this.camera.position.set(0, GameConfig.cockpit.eyeHeight, GameConfig.cockpit.eyeForward);
+    this.camera.position.set(c.eyeSide, c.eyeHeight, c.eyeForward);
   }
 
   /** Current look-around angle in radians. Positive looks to the right. */

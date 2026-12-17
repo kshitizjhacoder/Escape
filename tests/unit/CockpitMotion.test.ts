@@ -5,7 +5,44 @@ import {
   clampLookYaw,
   cockpitSway,
   lowPass,
+  needleAngle,
+  tachFraction,
 } from "../../src/vehicle/CockpitMotion";
+
+describe("needleAngle", () => {
+  it("points lower-left at zero, straight up at half scale and lower-right at full scale", () => {
+    expect(needleAngle(0)).toBeCloseTo(GameConfig.cockpit.needleSweep, 10);
+    expect(needleAngle(0.5)).toBeCloseTo(0, 10);
+    expect(needleAngle(1)).toBeCloseTo(-GameConfig.cockpit.needleSweep, 10);
+  });
+
+  it("clamps readings outside 0 to 1", () => {
+    expect(needleAngle(-1)).toBe(needleAngle(0));
+    expect(needleAngle(2)).toBe(needleAngle(1));
+  });
+});
+
+describe("tachFraction", () => {
+  const max = GameConfig.vehicle.maxForwardSpeed;
+
+  it("shows idle at rest and rises with throttle", () => {
+    expect(tachFraction(0, max, 0)).toBeCloseTo(0.12, 10);
+    expect(tachFraction(0, max, 1)).toBeGreaterThan(tachFraction(0, max, 0));
+  });
+
+  it("stays between 0 and 1 at any speed, forward or reverse", () => {
+    for (let speed = -10; speed <= max + 5; speed += 0.5) {
+      const value = tachFraction(speed, max, 1);
+      expect(value).toBeGreaterThanOrEqual(0);
+      expect(value).toBeLessThanOrEqual(1);
+    }
+  });
+
+  it("drops at a gear change", () => {
+    const shiftSpeed = max / 5;
+    expect(tachFraction(shiftSpeed + 0.01, max, 1)).toBeLessThan(tachFraction(shiftSpeed - 0.01, max, 1));
+  });
+});
 
 const c = GameConfig.cockpit;
 const MAX_SPEED = GameConfig.vehicle.maxForwardSpeed;

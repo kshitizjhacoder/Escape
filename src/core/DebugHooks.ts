@@ -14,6 +14,8 @@ export interface DebugSnapshot {
   readonly cameraZ: number;
   /** Current look-around angle in radians (positive is right). */
   readonly lookYaw: number;
+  /** How many times the mirror view has been drawn. Grows while the game runs. */
+  readonly mirrorFrames: number;
 }
 
 declare global {

@@ -46,3 +46,31 @@ export function cockpitSway(accel: number, steer: number, speed: number, maxSpee
   const roll = clamp(clamp(steer, -1, 1) * speedFactor * c.maxSwayRoll, -c.maxSwayRoll, c.maxSwayRoll);
   return { pitch, roll };
 }
+
+/**
+ * Gauge needle rotation (about the dial's Z axis) for a reading from 0 to 1.
+ * 0 points lower-left, 1 points lower-right, and 0.5 points straight up.
+ */
+export function needleAngle(fraction: number): number {
+  const sweep = GameConfig.cockpit.needleSweep;
+  return sweep - clamp(fraction, 0, 1) * 2 * sweep;
+}
+
+/** Number of pretend gears used by the rev counter. */
+const TACH_GEARS = 5;
+
+/**
+ * Rev-counter reading from 0 to 1. There is no gearbox yet, so this pretends there are
+ * five gears: revs climb through each speed band and drop at each shift. At rest it
+ * shows idle, plus a blip when the throttle is pressed.
+ */
+export function tachFraction(speed: number, maxSpeed: number, throttle: number): number {
+  const t = clamp(throttle, 0, 1);
+  const s = clamp(Math.abs(speed) / maxSpeed, 0, 1);
+  if (s < 0.01) {
+    return clamp(0.12 + 0.25 * t, 0, 1);
+  }
+  const band = s * TACH_GEARS;
+  const withinGear = band - Math.min(Math.floor(band), TACH_GEARS - 1);
+  return clamp(0.3 + 0.6 * withinGear + 0.05 * t, 0, 1);
+}

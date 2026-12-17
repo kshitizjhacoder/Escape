@@ -10,6 +10,7 @@ interface Snapshot {
   cameraY: number;
   cameraZ: number;
   lookYaw: number;
+  mirrorFrames: number;
 }
 
 async function snapshot(page: Page): Promise<Snapshot> {
@@ -38,12 +39,17 @@ function eyeDistanceFromCar(s: Snapshot): number {
   return Math.hypot(s.cameraX - s.x, s.cameraZ - s.z);
 }
 
+/** Where the driver's eyes should be: the left seat, as set in GameConfig. */
+const SEAT_DISTANCE = Math.hypot(GameConfig.cockpit.eyeSide, GameConfig.cockpit.eyeForward);
+
 test.describe("cockpit camera", () => {
   test("the camera sits inside the car at driver eye height", async ({ page }) => {
     const problems = await openGame(page);
     const s = await snapshot(page);
     expect(s.cameraY).toBeCloseTo(GameConfig.cockpit.eyeHeight, 2);
-    expect(eyeDistanceFromCar(s)).toBeLessThan(0.5);
+    // Left-hand drive: at rest the car faces -Z, so the driver's seat is on the -X side.
+    expect(s.cameraX - s.x).toBeCloseTo(GameConfig.cockpit.eyeSide, 2);
+    expect(s.cameraZ - s.z).toBeCloseTo(GameConfig.cockpit.eyeForward, 2);
     expect(problems).toEqual([]);
   });
 
@@ -56,7 +62,17 @@ test.describe("cockpit camera", () => {
     const s = await snapshot(page);
     expect(s.z).toBeLessThan(-5);
     expect(s.cameraY).toBeCloseTo(GameConfig.cockpit.eyeHeight, 2);
-    expect(eyeDistanceFromCar(s)).toBeLessThan(0.5);
+    expect(eyeDistanceFromCar(s)).toBeCloseTo(SEAT_DISTANCE, 2);
+  });
+
+  test("the mirrors keep rendering while the game runs, with no errors", async ({ page }) => {
+    const problems = await openGame(page);
+    const before = (await snapshot(page)).mirrorFrames;
+    await page.waitForTimeout(1000);
+    const after = (await snapshot(page)).mirrorFrames;
+    expect(before).toBeGreaterThan(0);
+    expect(after).toBeGreaterThan(before);
+    expect(problems).toEqual([]);
   });
 
   test("steering alone does not turn the view (look-around needs C)", async ({ page }) => {
@@ -116,5 +132,27 @@ test.describe("cockpit camera", () => {
     await testInfo.attach("cockpit-view", { path, contentType: "image/png" });
 
     expect(Math.abs(atCapture.x)).toBeLessThan(6);
+  });
+
+  test("screenshot of the default view at rest (wheel, gauges, left and rear mirrors)", async ({ page }, testInfo) => {
+    const problems = await openGame(page);
+    const path = testInfo.outputPath("cockpit-rest.png");
+    await page.screenshot({ path });
+    await testInfo.attach("cockpit-rest", { path, contentType: "image/png" });
+    expect(problems).toEqual([]);
+  });
+
+  test("screenshot looking right (C + D), showing the right mirror", async ({ page }, testInfo) => {
+    await openGame(page);
+    await page.keyboard.down("KeyC");
+    await page.keyboard.down("KeyD");
+    await expect
+      .poll(async () => (await snapshot(page)).lookYaw, { timeout: 3000 })
+      .toBeGreaterThan(GameConfig.cockpit.maxLookYaw * 0.99);
+    const path = testInfo.outputPath("cockpit-look-right.png");
+    await page.screenshot({ path });
+    await page.keyboard.up("KeyD");
+    await page.keyboard.up("KeyC");
+    await testInfo.attach("cockpit-look-right", { path, contentType: "image/png" });
   });
 });

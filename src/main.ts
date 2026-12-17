@@ -4,34 +4,12 @@ import { GameConfig } from "./core/GameConfig";
 import { FixedTimestepLoop } from "./core/GameLoop";
 import { InputManager } from "./core/InputManager";
 import { SceneManager } from "./core/SceneManager";
-import { Cockpit } from "./vehicle/Cockpit";
+import { Cockpit, COCKPIT_LAYER } from "./vehicle/Cockpit";
+import { RearViewMirrors } from "./vehicle/Mirrors";
 import { PlayerVehicle } from "./vehicle/PlayerVehicle";
 import { VehicleCamera } from "./vehicle/VehicleCamera";
 import { stepVehicle } from "./vehicle/VehiclePhysics";
-
-/** Flat test world: ground, a road along Z, and light. No obstacles yet. */
-function buildTestWorld(scene: THREE.Scene): void {
-  const ground = new THREE.Mesh(
-    new THREE.PlaneGeometry(400, 400),
-    new THREE.MeshLambertMaterial({ color: 0x4f7a3a }),
-  );
-  ground.rotation.x = -Math.PI / 2;
-  scene.add(ground);
-
-  // Flat test road along the Z axis (the vertical slice driving surface).
-  const road = new THREE.Mesh(
-    new THREE.PlaneGeometry(12, 400),
-    new THREE.MeshLambertMaterial({ color: 0x333333 }),
-  );
-  road.rotation.x = -Math.PI / 2;
-  road.position.y = 0.01;
-  scene.add(road);
-
-  const sun = new THREE.DirectionalLight(0xffffff, 1.0);
-  sun.position.set(20, 40, 10);
-  scene.add(sun);
-  scene.add(new THREE.AmbientLight(0xffffff, 0.4));
-}
+import { buildTestWorld } from "./world/TestWorld";
 
 function start(): void {
   const container = document.getElementById("game");
@@ -43,12 +21,16 @@ function start(): void {
   const view = new SceneManager(container);
   buildTestWorld(view.scene);
 
-  // The car, its cockpit, and the cockpit camera mounted at the driver's eyes.
+  // The car, its mirrors, its cockpit, and the cockpit camera at the driver's eyes.
   const vehicle = new PlayerVehicle(view.scene);
-  const cockpit = new Cockpit();
+  const mirrors = new RearViewMirrors();
+  mirrors.mountTo(vehicle.object);
+  const cockpit = new Cockpit(mirrors.texture);
   vehicle.object.add(cockpit.group);
   const vehicleCamera = new VehicleCamera(view.camera);
   vehicleCamera.mountTo(vehicle.object);
+  // The driver sees the world and the cockpit; the mirror camera sees only the world.
+  view.camera.layers.enable(COCKPIT_LAYER);
 
   const input = new InputManager(window);
   const cameraWorld = new THREE.Vector3();
@@ -60,6 +42,7 @@ function start(): void {
       cameraY: cameraWorld.y,
       cameraZ: cameraWorld.z,
       lookYaw: vehicleCamera.currentLookYaw,
+      mirrorFrames: mirrors.renderCount,
     };
   });
 
@@ -92,9 +75,10 @@ function start(): void {
       );
     }
 
-    // Per-frame visuals: steering wheel, look-around and sway.
+    // Per-frame visuals: steering wheel, gauges, look-around and sway.
     const drive = input.readVehicleInput();
     cockpit.setSteer(drive.steer);
+    cockpit.setInstruments(vehicle.currentState.speed, drive.throttle);
     vehicleCamera.update(
       frameSeconds,
       vehicle.currentState,
@@ -103,6 +87,8 @@ function start(): void {
       GameConfig.vehicle.maxForwardSpeed,
     );
 
+    // Mirrors first (into their texture, every few frames), then the driver's view.
+    mirrors.render(view.renderer, view.scene);
     view.render();
 
     fpsFrames += 1;
