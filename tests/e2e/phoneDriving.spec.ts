@@ -137,9 +137,9 @@ test.describe("driving with the phone", () => {
   test("BRAKE on the phone stops the car", async ({ page, browser }) => {
     const phone = await startWithPhone(page, browser);
     await touchDown(phone, "#pedal-gas", 2);
-    await page.waitForTimeout(1500);
+    // Software rendering in the tests draws the city at a few FPS, so wait for speed, not time.
+    await expect.poll(async () => (await snapshot(page)).speed, { timeout: 30_000 }).toBeGreaterThan(3);
     await touchUp(phone, "#pedal-gas", 2);
-    expect((await snapshot(page)).speed).toBeGreaterThan(3);
 
     await touchDown(phone, "#pedal-brake", 3);
     await expect.poll(async () => (await snapshot(page)).speed, { timeout: 8000 }).toBeLessThanOrEqual(0);

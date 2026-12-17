@@ -12,7 +12,8 @@ import { mergeInputs, PhoneInput } from "./net/PhoneInput";
 import { PhoneLink } from "./net/PhoneLink";
 import { PairingScreen, type StartMode } from "./ui/PairingScreen";
 import { NEUTRAL_INPUT, stepVehicle } from "./vehicle/VehiclePhysics";
-import { TestWorld } from "./world/TestWorld";
+import { CityWorld } from "./world/CityWorld";
+import { resolveCollisions } from "./physics/Collision";
 
 function start(): void {
   const container = document.getElementById("game");
@@ -22,7 +23,7 @@ function start(): void {
   }
 
   const view = new SceneManager(container);
-  const world = new TestWorld(view.scene);
+  const world = new CityWorld(view.scene);
 
   // The car, its mirrors, its cockpit, and the cockpit camera at the driver's eyes.
   const vehicle = new PlayerVehicle(view.scene);
@@ -67,6 +68,7 @@ function start(): void {
   );
   phoneLink.start();
   let lastDrive = NEUTRAL_INPUT;
+  let hits = 0;
   const cameraWorld = new THREE.Vector3();
   exposeDebugSnapshot(() => {
     view.camera.getWorldPosition(cameraWorld);
@@ -81,6 +83,10 @@ function start(): void {
       phoneFresh: phoneInput.isFresh(performance.now()),
       driveSteer: lastDrive.steer,
       driveThrottle: lastDrive.throttle,
+      cityBlocks: world.loadedBlocks,
+      hits,
+      drawCalls: view.renderer.info.render.calls,
+      triangles: view.renderer.info.render.triangles,
     };
   });
 
@@ -117,10 +123,12 @@ function start(): void {
     // Fixed-step simulation: the car advances exactly one physics step per tick.
     // Nothing advances while paused, so the car does not coast behind the linking screen.
     const steps = loop.advance(frameSeconds);
+    // After each step, buildings, trees and lamps push the car back out and take its speed.
     for (let i = 0; i < (started ? steps : 0); i += 1) {
-      vehicle.setState(
-        stepVehicle(vehicle.currentState, drive, GameConfig.physicsStep),
-      );
+      const moved = stepVehicle(vehicle.currentState, drive, GameConfig.physicsStep);
+      const result = resolveCollisions(moved, world.collidersNear(moved.x, moved.z));
+      if (result.hit) hits += 1;
+      vehicle.setState(result.state);
     }
 
     // Per-frame visuals: steering wheel, gauges, look-around and sway.
@@ -134,7 +142,7 @@ function start(): void {
       GameConfig.vehicle.maxForwardSpeed,
     );
 
-    // Keep the endless road around the car, then draw the mirrors (every few frames)
+    // Keep the city around the car, then draw the mirrors (every few frames)
     // into their texture, then the driver's view.
     world.update(vehicle.currentState.x, vehicle.currentState.z);
     mirrors.render(view.renderer, view.scene);

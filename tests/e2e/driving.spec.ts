@@ -52,33 +52,30 @@ test.describe("vehicle driving (vertical slice)", () => {
   test("holding W accelerates the car forward (towards -Z)", async ({ page }) => {
     const problems = await openGame(page);
     await page.keyboard.down("KeyW");
-    await page.waitForTimeout(2000);
-    await page.keyboard.up("KeyW");
-
+    // Software rendering in the tests draws the city at a few FPS, so wait for distance, not time.
+    await expect.poll(async () => (await snapshot(page)).z, { timeout: 30_000 }).toBeLessThan(-5);
     const s = await snapshot(page);
+    await page.keyboard.up("KeyW");
     expect(s.speed).toBeGreaterThan(5);
-    expect(s.z).toBeLessThan(-5);
     expect(problems).toEqual([]);
   });
 
   test("arrow keys drive the same as WASD", async ({ page }) => {
     await openGame(page);
     await page.keyboard.down("ArrowUp");
-    await page.waitForTimeout(1500);
+    await expect.poll(async () => (await snapshot(page)).speed, { timeout: 30_000 }).toBeGreaterThan(5);
     await page.keyboard.up("ArrowUp");
-    expect((await snapshot(page)).speed).toBeGreaterThan(5);
   });
 
   test("holding S brakes the car to a stop", async ({ page }) => {
     await openGame(page);
     await page.keyboard.down("KeyW");
-    await page.waitForTimeout(2000);
+    await expect.poll(async () => (await snapshot(page)).speed, { timeout: 30_000 }).toBeGreaterThan(5);
     await page.keyboard.up("KeyW");
-    expect((await snapshot(page)).speed).toBeGreaterThan(5);
 
     await page.keyboard.down("KeyS");
     await expect
-      .poll(async () => (await snapshot(page)).speed, { timeout: 8000 })
+      .poll(async () => (await snapshot(page)).speed, { timeout: 30_000 })
       .toBeLessThanOrEqual(0);
     await page.keyboard.up("KeyS");
   });
@@ -86,42 +83,43 @@ test.describe("vehicle driving (vertical slice)", () => {
   test("steering right turns the car right and left turns it left", async ({ page }) => {
     await openGame(page);
     await page.keyboard.down("KeyW");
-    await page.waitForTimeout(1200);
+    // Software rendering in the tests draws the city at a few FPS, so wait for motion, not time.
+    await expect.poll(async () => (await snapshot(page)).speed, { timeout: 30_000 }).toBeGreaterThan(4);
     await page.keyboard.down("KeyD");
-    await page.waitForTimeout(800);
+    await expect.poll(async () => (await snapshot(page)).x, { timeout: 30_000 }).toBeGreaterThan(SPAWN_X + 0.5);
     await page.keyboard.up("KeyD");
     const afterRight = await snapshot(page);
     expect(afterRight.heading).toBeGreaterThan(0.05);
-    expect(afterRight.x).toBeGreaterThan(SPAWN_X + 0.5);
 
     await page.keyboard.down("KeyA");
-    await page.waitForTimeout(1600);
+    await expect
+      .poll(async () => (await snapshot(page)).heading, { timeout: 30_000 })
+      .toBeLessThan(afterRight.heading - 0.05);
     await page.keyboard.up("KeyA");
     await page.keyboard.up("KeyW");
-    const afterLeft = await snapshot(page);
-    expect(afterLeft.heading).toBeLessThan(afterRight.heading);
   });
 
   test("the handbrake (Space) slows the car faster than coasting", async ({ page }) => {
     await openGame(page);
     await page.keyboard.down("KeyW");
-    await page.waitForTimeout(2000);
+    // Software rendering in the tests draws the city at a few FPS, so wait for speed, not time.
+    await expect.poll(async () => (await snapshot(page)).speed, { timeout: 30_000 }).toBeGreaterThan(8);
     await page.keyboard.up("KeyW");
     const before = (await snapshot(page)).speed;
 
+    // Coasting alone loses well under 1 m/s per second; the handbrake loses 11 m/s per second.
     await page.keyboard.down("Space");
-    await page.waitForTimeout(500);
+    await expect
+      .poll(async () => (await snapshot(page)).speed, { timeout: 30_000 })
+      .toBeLessThan(before - 3);
     await page.keyboard.up("Space");
-    const afterHandbrake = (await snapshot(page)).speed;
-    expect(afterHandbrake).toBeLessThan(before - 3);
   });
 
   test("R resets the car to the start in the left lane", async ({ page }) => {
     const problems = await openGame(page);
     await page.keyboard.down("KeyW");
-    await page.waitForTimeout(1500);
+    await expect.poll(async () => (await snapshot(page)).z, { timeout: 30_000 }).toBeLessThan(-1);
     await page.keyboard.up("KeyW");
-    expect((await snapshot(page)).z).toBeLessThan(-1);
 
     await page.keyboard.press("KeyR");
     await expect
