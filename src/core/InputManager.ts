@@ -1,0 +1,83 @@
+import type { VehicleInput } from "../vehicle/VehiclePhysics";
+
+/** Keys that the game uses. Arrow keys and Space scroll the page by default, so they are blocked. */
+const GAME_KEYS = new Set([
+  "KeyW",
+  "KeyA",
+  "KeyS",
+  "KeyD",
+  "ArrowUp",
+  "ArrowDown",
+  "ArrowLeft",
+  "ArrowRight",
+  "Space",
+  "KeyR",
+  "KeyC",
+]);
+
+/**
+ * Keyboard input for the game.
+ * Tracks which keys are held. Phone input will be merged here later, so the
+ * vehicle never needs to know where its input came from.
+ */
+export class InputManager {
+  private readonly held = new Set<string>();
+  private resetRequested = false;
+
+  constructor(private readonly target: Window) {
+    target.addEventListener("keydown", this.handleKeyDown);
+    target.addEventListener("keyup", this.handleKeyUp);
+    target.addEventListener("blur", this.handleBlur);
+  }
+
+  /** Current driving input, read once per fixed simulation step. */
+  readVehicleInput(): VehicleInput {
+    const forward = this.isHeld("KeyW", "ArrowUp");
+    const back = this.isHeld("KeyS", "ArrowDown");
+    const right = this.isHeld("KeyD", "ArrowRight");
+    const left = this.isHeld("KeyA", "ArrowLeft");
+    return {
+      throttle: forward ? 1 : 0,
+      brake: back ? 1 : 0,
+      steer: (right ? 1 : 0) - (left ? 1 : 0),
+      handbrake: this.held.has("Space"),
+    };
+  }
+
+  /** True once per press of R. Reading it clears the request. */
+  consumeResetRequest(): boolean {
+    const requested = this.resetRequested;
+    this.resetRequested = false;
+    return requested;
+  }
+
+  dispose(): void {
+    this.target.removeEventListener("keydown", this.handleKeyDown);
+    this.target.removeEventListener("keyup", this.handleKeyUp);
+    this.target.removeEventListener("blur", this.handleBlur);
+    this.held.clear();
+  }
+
+  private isHeld(...codes: string[]): boolean {
+    return codes.some((code) => this.held.has(code));
+  }
+
+  private readonly handleKeyDown = (event: KeyboardEvent): void => {
+    if (GAME_KEYS.has(event.code)) {
+      event.preventDefault();
+    }
+    if (event.code === "KeyR" && !event.repeat) {
+      this.resetRequested = true;
+    }
+    this.held.add(event.code);
+  };
+
+  private readonly handleKeyUp = (event: KeyboardEvent): void => {
+    this.held.delete(event.code);
+  };
+
+  /** Releasing all keys when the window loses focus stops the car. */
+  private readonly handleBlur = (): void => {
+    this.held.clear();
+  };
+}
