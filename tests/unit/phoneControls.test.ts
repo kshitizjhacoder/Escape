@@ -1,9 +1,20 @@
 import { describe, expect, it } from "vitest";
 import { FULL_LOCK_DRAG, InputSender, type InputMessage, STEER_DEADZONE, steerFromDrag } from "../../controller/controls";
-import { RateLimiter } from "../../server/RateLimiter";
+import { RateLimiter } from "../../src/net/RateLimiter";
 import { mergeInputs, PhoneInput } from "../../src/net/PhoneInput";
-import { nextState, parseServerToHost } from "../../src/net/PhoneLink";
-import { INPUT, NEUTRAL_DRIVE, parseControllerMessage } from "../../src/net/protocol";
+import { parseServerToController, viewAfter } from "../../controller/pairingClient";
+import { nextState, parseServerToHost, smoothDelay } from "../../src/net/PhoneLink";
+import {
+  INPUT,
+  InputSequencer,
+  NEUTRAL_DRIVE,
+  PEER,
+  parseControllerMessage,
+  parseGameToPhone,
+  parseHostMessage,
+  parsePhoneToGame,
+  parseSignal,
+} from "../../src/net/protocol";
 import { NEUTRAL_INPUT } from "../../src/vehicle/VehiclePhysics";
 
 const input = (fields: Record<string, unknown>): string =>
@@ -103,9 +114,11 @@ describe("phone input in the game", () => {
   });
 
   it("parses input messages for the game page and leaves the link state alone", () => {
-    const message = parseServerToHost('{"type":"input","steering":2,"throttle":1,"brake":0,"handbrake":false}');
-    expect(message).toEqual({ type: "input", steering: 1, throttle: 1, brake: 0, handbrake: false });
-    expect(parseServerToHost('{"type":"input","steering":"x","throttle":1,"brake":0,"handbrake":false}')).toBeNull();
+    const message = parseServerToHost('{"type":"input","seq":3,"steering":2,"throttle":1,"brake":0,"handbrake":false}');
+    expect(message).toEqual({ type: "input", seq: 3, steering: 1, throttle: 1, brake: 0, handbrake: false });
+    expect(parseServerToHost('{"type":"input","seq":3,"steering":"x","throttle":1,"brake":0,"handbrake":false}')).toBeNull();
+    // The sequence number is needed to keep the two input paths in order.
+    expect(parseServerToHost('{"type":"input","steering":0,"throttle":1,"brake":0,"handbrake":false}')).toBeNull();
     expect(nextState({ kind: "connected" }, message!, 0)).toEqual({ kind: "connected" });
   });
 });
@@ -177,5 +190,92 @@ describe("input sender (phone side)", () => {
 
   it("heartbeats keep well inside the game's 1.5 s neutral timeout", () => {
     expect(INPUT.heartbeatMs * 2).toBeLessThan(INPUT.neutralTimeoutMs);
+  });
+});
+
+describe("direct link (WebRTC) messages", () => {
+  it("accepts well-formed setup messages and nothing else", () => {
+    expect(parseSignal({ kind: "offer", sdp: "v=0" })).toEqual({ kind: "offer", sdp: "v=0" });
+    expect(parseSignal({ kind: "answer", sdp: "v=0" })).toEqual({ kind: "answer", sdp: "v=0" });
+    const c = { kind: "candidate", candidate: "candidate:1 1 udp 1 10.0.0.2 5000 typ host", sdpMid: "0", sdpMLineIndex: 0 };
+    expect(parseSignal(c)).toEqual(c);
+    expect(parseSignal({ ...c, sdpMid: null, sdpMLineIndex: null })).toEqual({ ...c, sdpMid: null, sdpMLineIndex: null });
+    expect(parseSignal({ kind: "offer", sdp: "" })).toBeNull();
+    expect(parseSignal({ kind: "offer", sdp: "x".repeat(PEER.maxSdpChars + 1) })).toBeNull();
+    expect(parseSignal({ kind: "offer", sdp: "v=0", more: true })).toBeNull();
+    expect(parseSignal({ ...c, sdpMLineIndex: -1 })).toBeNull();
+    expect(parseSignal({ ...c, candidate: "x".repeat(PEER.maxCandidateChars + 1) })).toBeNull();
+    expect(parseSignal("offer")).toBeNull();
+    expect(parseSignal(null)).toBeNull();
+  });
+
+  it("parses the game page's messages to the server: setup and pings only", () => {
+    expect(parseHostMessage('{"type":"ping","t":12.5}')).toEqual({ type: "ping", t: 12.5 });
+    expect(parseHostMessage('{"type":"signal","signal":{"kind":"answer","sdp":"v=0"}}')).toEqual({
+      type: "signal",
+      signal: { kind: "answer", sdp: "v=0" },
+    });
+    expect(parseHostMessage('{"type":"ping","t":-1}')).toBeNull();
+    expect(parseHostMessage('{"type":"input","seq":1,"steering":0,"throttle":0,"brake":0,"handbrake":false}')).toBeNull();
+  });
+
+  it("accepts only driving input and ping answers from the phone's data channel", () => {
+    expect(parsePhoneToGame('{"type":"pong","t":5}')).toEqual({ type: "pong", t: 5 });
+    expect(parsePhoneToGame('{"type":"input","seq":2,"steering":0.5,"throttle":3,"brake":0,"handbrake":true}')).toEqual({
+      type: "input",
+      seq: 2,
+      steering: 0.5,
+      throttle: 1,
+      brake: 0,
+      handbrake: true,
+    });
+    expect(parsePhoneToGame('{"type":"pair","code":"123456"}')).toBeNull();
+    expect(parsePhoneToGame('{"type":"signal","signal":{"kind":"offer","sdp":"v=0"}}')).toBeNull();
+    expect(parseGameToPhone('{"type":"ping","t":7}')).toEqual({ type: "ping", t: 7 });
+    expect(parseGameToPhone('{"type":"ping","t":"7"}')).toBeNull();
+  });
+
+  it("keeps input from two paths in order: only newer sequence numbers are used", () => {
+    const sequencer = new InputSequencer();
+    expect([1, 3, 2, 3, 4, 4, 10, 9].map((seq) => sequencer.accept(seq))).toEqual([
+      true,
+      true,
+      false,
+      false,
+      true,
+      false,
+      true,
+      false,
+    ]);
+    sequencer.reset();
+    expect(sequencer.accept(1)).toBe(true);
+  });
+
+  it("sends the full controls on every tick over the data channel, even with no change", () => {
+    let now = 0;
+    const sent: number[] = [];
+    const sender = new InputSender((m) => sent.push(m.seq), () => now);
+    sender.everyTick = true;
+    for (let i = 0; i < 5; i += 1) {
+      sender.tick();
+      now += INPUT.sendIntervalMs;
+    }
+    expect(sent).toEqual([1, 2, 3, 4, 5]);
+  });
+
+  it("smooths the measured delay", () => {
+    expect(smoothDelay(null, 20)).toBe(20);
+    expect(smoothDelay(20, 120)).toBeCloseTo(50, 9);
+    let d: number | null = null;
+    for (let i = 0; i < 30; i += 1) d = smoothDelay(d, 10);
+    expect(d).toBeCloseTo(10, 6);
+  });
+
+  it("does not change the phone screen on setup messages or pings", () => {
+    const paired = { kind: "paired" } as const;
+    expect(viewAfter({ type: "ping", t: 1 }, paired)).toBe(paired);
+    expect(viewAfter({ type: "signal", signal: { kind: "answer", sdp: "v=0" } }, paired)).toBe(paired);
+    expect(parseServerToController('{"type":"ping","t":3}')).toEqual({ type: "ping", t: 3 });
+    expect(parseServerToController('{"type":"signal","signal":{"kind":"offer","sdp":""}}')).toBeNull();
   });
 });

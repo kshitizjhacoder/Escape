@@ -1,4 +1,18 @@
-import { clampDrive, type DriveInput, PHONE_LINK_PATH, type ServerToHost } from "./protocol";
+import { defaultPeerFactory, HostPeer, type PeerFactory } from "./HostPeer";
+import {
+  clampDrive,
+  type DriveInput,
+  type HostToServer,
+  INPUT,
+  InputSequencer,
+  parseSignal,
+  PEER,
+  PHONE_LINK_PATH,
+  type PhoneToGame,
+  type ServerToHost,
+  type Transport,
+} from "./protocol";
+import { RateLimiter } from "./RateLimiter";
 
 /** What the linking screen needs to know about the phone link. */
 export type PhoneLinkState =
@@ -49,8 +63,16 @@ export function parseServerToHost(raw: string): ServerToHost | null {
       return { type: "controller-connected" };
     case "controller-disconnected":
       return { type: "controller-disconnected" };
+    case "signal": {
+      const signal = parseSignal(m.signal);
+      return signal ? { type: "signal", signal } : null;
+    }
+    case "pong":
+      return typeof m.t === "number" && Number.isFinite(m.t) ? { type: "pong", t: m.t } : null;
     case "input":
-      return typeof m.steering === "number" &&
+      return Number.isSafeInteger(m.seq) &&
+        (m.seq as number) >= 0 &&
+        typeof m.steering === "number" &&
         Number.isFinite(m.steering) &&
         typeof m.throttle === "number" &&
         Number.isFinite(m.throttle) &&
@@ -59,6 +81,7 @@ export function parseServerToHost(raw: string): ServerToHost | null {
         typeof m.handbrake === "boolean"
         ? {
             type: "input",
+            seq: m.seq as number,
             ...clampDrive({ steering: m.steering, throttle: m.throttle, brake: m.brake, handbrake: m.handbrake }),
           }
         : null;
@@ -86,28 +109,69 @@ export function nextState(current: PhoneLinkState, message: ServerToHost, localN
       // The server sends a fresh code straight after; until then, show "connecting".
       return current.kind === "connected" ? { kind: "connecting" } : current;
     case "input":
+    case "signal":
+    case "pong":
       return current;
   }
+}
+
+/** Smoothed round-trip delay: follows changes within a few pings without jumping on one slow one. */
+export function smoothDelay(previous: number | null, sample: number): number {
+  return previous === null ? sample : previous * 0.7 + sample * 0.3;
 }
 
 /**
  * The game page's connection to the local phone-link server. Reconnects every few seconds
  * if the server is not running, so starting the server later still works.
+ *
+ * Once a phone pairs, the phone also opens a direct WebRTC data channel. Driving input can then
+ * arrive by either path; each message is used only if it is newer than everything used before.
+ * The game pings the phone every second over the path in use, to show the delay.
  */
 export class PhoneLink {
   private socket: WebSocket | null = null;
   private state: PhoneLinkState = { kind: "connecting" };
   private retryTimer: number | null = null;
+  private pingTimer: number | null = null;
   private closed = false;
+  private readonly peer: HostPeer;
+  private readonly sequencer = new InputSequencer();
+  private readonly channelLimiter = new RateLimiter(INPUT.maxMessagesPerSecond, INPUT.maxMessagesPerSecond, 0);
+  private lastInputAt = Number.NEGATIVE_INFINITY;
+  private lastInputVia: Transport = "websocket";
+  private delay: number | null = null;
 
   constructor(
     private readonly onChange: (state: PhoneLinkState) => void,
     private readonly onInput: (input: DriveInput) => void = () => undefined,
     private readonly location: { host: string; protocol: string } = window.location,
-  ) {}
+    createPeer: PeerFactory = defaultPeerFactory,
+  ) {
+    this.peer = new HostPeer(
+      (signal) => this.sendServer({ type: "signal", signal }),
+      (message) => this.fromPhone(message, "webrtc"),
+      () => undefined,
+      createPeer,
+    );
+  }
 
   get current(): PhoneLinkState {
     return this.state;
+  }
+
+  /** How the latest driving input arrived, or null if no input arrived in the last 1.5 s. */
+  transport(now: number): Transport | null {
+    return now - this.lastInputAt <= INPUT.neutralTimeoutMs ? this.lastInputVia : null;
+  }
+
+  /** Smoothed round-trip delay to the phone in milliseconds, or null before the first answer. */
+  get delayMs(): number | null {
+    return this.delay;
+  }
+
+  /** True while the direct WebRTC data channel to the phone is open. */
+  get directOpen(): boolean {
+    return this.peer.isOpen;
   }
 
   start(): void {
@@ -118,8 +182,51 @@ export class PhoneLink {
   stop(): void {
     this.closed = true;
     if (this.retryTimer !== null) window.clearTimeout(this.retryTimer);
+    this.stopPinging();
+    this.peer.close();
     this.socket?.close();
     this.socket = null;
+  }
+
+  private sendServer(message: HostToServer): void {
+    if (this.socket?.readyState === WebSocket.OPEN) this.socket.send(JSON.stringify(message));
+  }
+
+  /** Driving input or a ping answer from the phone, by either path. */
+  private fromPhone(message: PhoneToGame | { readonly type: "pong"; readonly t: number }, via: Transport): void {
+    const now = performance.now();
+    if (message.type === "pong") {
+      if (message.t <= now) this.delay = smoothDelay(this.delay, now - message.t);
+      return;
+    }
+    if (via === "webrtc" && !this.channelLimiter.take(now)) return;
+    if (!this.sequencer.accept(message.seq)) return;
+    this.lastInputAt = now;
+    this.lastInputVia = via;
+    const { type: _type, seq: _seq, ...drive } = message;
+    this.onInput(clampDrive(drive));
+  }
+
+  private startPinging(): void {
+    if (this.pingTimer !== null) return;
+    this.pingTimer = window.setInterval(() => {
+      const ping = { type: "ping", t: performance.now() } as const;
+      if (!this.peer.send(ping)) this.sendServer(ping);
+    }, PEER.pingIntervalMs);
+  }
+
+  private stopPinging(): void {
+    if (this.pingTimer !== null) window.clearInterval(this.pingTimer);
+    this.pingTimer = null;
+  }
+
+  /** The phone left (or the server connection dropped): forget its link and measurements. */
+  private forgetPhone(): void {
+    this.stopPinging();
+    this.peer.close();
+    this.sequencer.reset();
+    this.delay = null;
+    this.lastInputAt = Number.NEGATIVE_INFINITY;
   }
 
   private connect(): void {
@@ -137,16 +244,26 @@ export class PhoneLink {
       if (typeof event.data !== "string") return;
       const message = parseServerToHost(event.data);
       if (!message) return;
-      if (message.type === "input") {
-        const { type: _type, ...drive } = message;
-        this.onInput(drive);
+      if (message.type === "input" || message.type === "pong") {
+        this.fromPhone(message, "websocket");
         return;
+      }
+      if (message.type === "signal") {
+        this.peer.handleSignal(message.signal);
+        return;
+      }
+      if (message.type === "controller-connected") {
+        this.forgetPhone();
+        this.startPinging();
+      } else if (message.type === "controller-disconnected") {
+        this.forgetPhone();
       }
       this.setState(nextState(this.state, message, Date.now()));
     });
     socket.addEventListener("close", () => {
       if (this.socket !== socket) return;
       this.socket = null;
+      this.forgetPhone();
       if (this.closed) return;
       this.setState({
         kind: "unavailable",

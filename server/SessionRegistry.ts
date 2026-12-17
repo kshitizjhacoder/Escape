@@ -95,6 +95,11 @@ export class SessionRegistry {
     return session ? this.view(session) : null;
   }
 
+  /** The phone paired with a session, if any. */
+  controllerOf(sessionId: number): number | null {
+    return this.sessions.get(sessionId)?.controllerId ?? null;
+  }
+
   /** The session a phone is paired with, if any. */
   sessionOfController(controllerId: number): number | null {
     for (const session of this.sessions.values()) {

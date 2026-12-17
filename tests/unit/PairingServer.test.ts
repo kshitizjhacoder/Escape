@@ -293,7 +293,7 @@ describe("driving input through the server", () => {
   it("passes the phone's controls to the game page, clamped", async () => {
     const { host, phone } = await pairedPair();
     phone.send(drive(1, { steering: -0.6, throttle: 5 }));
-    expect(await host.next("input")).toEqual({ type: "input", steering: -0.6, throttle: 1, brake: 0, handbrake: false });
+    expect(await host.next("input")).toEqual({ type: "input", seq: 1, steering: -0.6, throttle: 1, brake: 0, handbrake: false });
   });
 
   it("drops stale and repeated messages (sequence number not higher than the last)", async () => {
@@ -337,5 +337,55 @@ describe("driving input through the server", () => {
     expect(received).toBeGreaterThan(30);
     // 60 burst + refill during the ~0.4 s window; far fewer than the 300 sent.
     expect(received).toBeLessThan(120);
+  });
+
+  describe("direct link setup (WebRTC) through the server", () => {
+    const offer = { kind: "offer", sdp: "v=0\r\no=- 1 2 IN IP4 127.0.0.1\r\n" };
+    const candidate = { kind: "candidate", candidate: "candidate:1 1 udp 2122260223 192.168.1.20 50000 typ host", sdpMid: "0", sdpMLineIndex: 0 };
+
+    it("passes the phone's setup messages to its game, and the game's back to that phone", async () => {
+      const { host, phone } = await pairedPair();
+      phone.send({ type: "signal", signal: offer });
+      expect(await host.next("signal")).toEqual({ type: "signal", signal: offer });
+      host.send({ type: "signal", signal: { kind: "answer", sdp: "v=0\r\n" } });
+      expect(await phone.next("signal")).toEqual({ type: "signal", signal: { kind: "answer", sdp: "v=0\r\n" } });
+      host.send({ type: "signal", signal: candidate });
+      expect(await phone.next("signal")).toEqual({ type: "signal", signal: candidate });
+    });
+
+    it("passes pings from the game to the phone and answers back, to measure the delay", async () => {
+      const { host, phone } = await pairedPair();
+      host.send({ type: "ping", t: 1234.5 });
+      expect(await phone.next("ping")).toEqual({ type: "ping", t: 1234.5 });
+      phone.send({ type: "pong", t: 1234.5 });
+      expect(await host.next("pong")).toEqual({ type: "pong", t: 1234.5 });
+    });
+
+    it("ignores setup messages before pairing, and from a game with no phone", async () => {
+      const h = await start();
+      const host = await connect(h, "host");
+      await host.next("pairing");
+      host.send({ type: "signal", signal: offer }); // no phone yet: dropped
+      const phone = await connect(h, "controller");
+      phone.send({ type: "signal", signal: offer }); // not paired: ignored, not refused
+      phone.send({ type: "pong", t: 1 });
+      await new Promise((r) => setTimeout(r, 150));
+      expect(phone.closeCode).toBeNull();
+      expect(phone.messages).toEqual([]);
+      expect(host.messages.filter((m) => m.type === "signal" || m.type === "pong")).toEqual([]);
+    });
+
+    it("drops malformed or oversized setup messages", async () => {
+      const { host, phone } = await pairedPair();
+      phone.send({ type: "signal", signal: { kind: "offer", sdp: "x".repeat(7000) } });
+      phone.send({ type: "signal", signal: { kind: "offer", sdp: "v=0", extra: 1 } });
+      phone.send({ type: "signal", signal: { kind: "hack" } });
+      host.send({ type: "signal", signal: { kind: "candidate", candidate: 5, sdpMid: null, sdpMLineIndex: null } });
+      host.send({ type: "ping", t: -1 });
+      await new Promise((r) => setTimeout(r, 150));
+      expect(host.messages.filter((m) => m.type === "signal")).toEqual([]);
+      expect(phone.messages.filter((m) => m.type === "signal" || m.type === "ping")).toEqual([]);
+      expect(phone.closeCode).toBeNull();
+    });
   });
 });
