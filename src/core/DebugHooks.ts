@@ -3,10 +3,17 @@
  * Nothing is exposed in production builds.
  */
 export interface DebugSnapshot {
+  /** Car position and motion. */
   readonly x: number;
   readonly z: number;
   readonly heading: number;
   readonly speed: number;
+  /** Cockpit camera position in world space. */
+  readonly cameraX: number;
+  readonly cameraY: number;
+  readonly cameraZ: number;
+  /** Current look-around angle in radians (positive is right). */
+  readonly lookYaw: number;
 }
 
 declare global {

@@ -39,7 +39,7 @@ test.describe("vehicle driving (vertical slice)", () => {
   test("loads with no console errors and a rest state at the origin", async ({ page }) => {
     const problems = await openGame(page);
     const s = await snapshot(page);
-    expect(s).toEqual({ x: 0, z: 0, heading: 0, speed: 0 });
+    expect(s).toMatchObject({ x: 0, z: 0, heading: 0, speed: 0 });
     expect(problems).toEqual([]);
   });
 
@@ -121,7 +121,7 @@ test.describe("vehicle driving (vertical slice)", () => {
     await expect
       .poll(async () => (await snapshot(page)).z)
       .toBe(0);
-    expect(await snapshot(page)).toEqual({ x: 0, z: 0, heading: 0, speed: 0 });
+    expect(await snapshot(page)).toMatchObject({ x: 0, z: 0, heading: 0, speed: 0 });
     expect(problems).toEqual([]);
   });
 });

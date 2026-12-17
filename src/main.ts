@@ -4,8 +4,10 @@ import { GameConfig } from "./core/GameConfig";
 import { FixedTimestepLoop } from "./core/GameLoop";
 import { InputManager } from "./core/InputManager";
 import { SceneManager } from "./core/SceneManager";
+import { Cockpit } from "./vehicle/Cockpit";
 import { PlayerVehicle } from "./vehicle/PlayerVehicle";
-import { stepVehicle, type VehicleState } from "./vehicle/VehiclePhysics";
+import { VehicleCamera } from "./vehicle/VehicleCamera";
+import { stepVehicle } from "./vehicle/VehiclePhysics";
 
 /** Flat test world: ground, a road along Z, and light. No obstacles yet. */
 function buildTestWorld(scene: THREE.Scene): void {
@@ -31,17 +33,6 @@ function buildTestWorld(scene: THREE.Scene): void {
   scene.add(new THREE.AmbientLight(0xffffff, 0.4));
 }
 
-/**
- * Chase camera behind the car. Temporary: the cockpit camera replaces it in the next feature.
- * Forward in physics is (sin heading, -cos heading) on the ground plane.
- */
-function placeChaseCamera(camera: THREE.PerspectiveCamera, car: VehicleState): void {
-  const forwardX = Math.sin(car.heading);
-  const forwardZ = -Math.cos(car.heading);
-  camera.position.set(car.x - forwardX * 8, 3, car.z - forwardZ * 8);
-  camera.lookAt(car.x + forwardX * 2, 0.8, car.z + forwardZ * 2);
-}
-
 function start(): void {
   const container = document.getElementById("game");
   const fpsLabel = document.getElementById("fps");
@@ -51,9 +42,26 @@ function start(): void {
 
   const view = new SceneManager(container);
   buildTestWorld(view.scene);
+
+  // The car, its cockpit, and the cockpit camera mounted at the driver's eyes.
   const vehicle = new PlayerVehicle(view.scene);
+  const cockpit = new Cockpit();
+  vehicle.object.add(cockpit.group);
+  const vehicleCamera = new VehicleCamera(view.camera);
+  vehicleCamera.mountTo(vehicle.object);
+
   const input = new InputManager(window);
-  exposeDebugSnapshot(() => ({ ...vehicle.currentState }));
+  const cameraWorld = new THREE.Vector3();
+  exposeDebugSnapshot(() => {
+    view.camera.getWorldPosition(cameraWorld);
+    return {
+      ...vehicle.currentState,
+      cameraX: cameraWorld.x,
+      cameraY: cameraWorld.y,
+      cameraZ: cameraWorld.z,
+      lookYaw: vehicleCamera.currentLookYaw,
+    };
+  });
 
   const loop = new FixedTimestepLoop(GameConfig.physicsStep, GameConfig.maxFrameTime);
 
@@ -84,7 +92,17 @@ function start(): void {
       );
     }
 
-    placeChaseCamera(view.camera, vehicle.currentState);
+    // Per-frame visuals: steering wheel, look-around and sway.
+    const drive = input.readVehicleInput();
+    cockpit.setSteer(drive.steer);
+    vehicleCamera.update(
+      frameSeconds,
+      vehicle.currentState,
+      drive.steer,
+      input.isLookHeld(),
+      GameConfig.vehicle.maxForwardSpeed,
+    );
+
     view.render();
 
     fpsFrames += 1;

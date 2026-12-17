@@ -44,6 +44,11 @@ export class InputManager {
     };
   }
 
+  /** True while C is held: the view looks around with A and D. */
+  isLookHeld(): boolean {
+    return this.held.has("KeyC");
+  }
+
   /** True once per press of R. Reading it clears the request. */
   consumeResetRequest(): boolean {
     const requested = this.resetRequested;

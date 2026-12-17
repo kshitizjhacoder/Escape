@@ -44,7 +44,36 @@ export const GameConfig = {
     wheelbase: 2.6,
     /** Extra yaw multiplier while the handbrake is held, for drift feel. */
     handbrakeYawBoost: 1.5,
+    /**
+     * Tyre grip limit: largest sideways acceleration in m/s² (about 1.2 g).
+     * Caps the turn rate at speed so steering is not twitchy. The handbrake may exceed it by handbrakeYawBoost.
+     */
+    maxLateralAccel: 12,
     /** Speed below which the car is treated as stopped, in m/s. */
     stopSpeedEpsilon: 0.05,
+  },
+
+  /** Cockpit camera and look-around (starting values). */
+  cockpit: {
+    /** Driver eye height above the road in metres. */
+    eyeHeight: 1.15,
+    /** Resting camera tilt in radians. Slightly down, so more road and less sky is visible. */
+    basePitch: -0.05,
+    /** Driver eye position along the car's length (negative is forward), in metres. */
+    eyeForward: -0.35,
+    /** Largest look-around angle to either side in radians (about 69 degrees). */
+    maxLookYaw: 1.2,
+    /** How fast the look-around turns, in radians per second. */
+    lookYawRate: 3,
+    /** Largest nose-up or nose-down camera tilt from acceleration, in radians. */
+    maxSwayPitch: 0.03,
+    /** Largest camera lean from cornering, in radians. */
+    maxSwayRoll: 0.04,
+    /** Camera tilt per m/s² of acceleration, in radians. */
+    accelPitchGain: 0.002,
+    /** How quickly the sway follows the car's motion, per second. */
+    swayRate: 8,
+    /** Steering wheel rotation at full lock, in radians. */
+    wheelMaxRotation: 2.6,
   },
 } as const;

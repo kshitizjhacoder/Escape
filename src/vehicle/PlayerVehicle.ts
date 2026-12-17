@@ -4,6 +4,7 @@ import { REST_STATE, type VehicleState } from "./VehiclePhysics";
 /**
  * The player's car: its physics state and its 3D object.
  * The physics state is the source of truth. The 3D object only shows it.
+ * The cockpit and the camera are added to `object` by the game, so they move with the car.
  */
 export class PlayerVehicle {
   /** Root object of the car in the scene. */
@@ -13,15 +14,6 @@ export class PlayerVehicle {
 
   constructor(scene: THREE.Scene) {
     this.object = new THREE.Group();
-
-    // Placeholder body until the car model is built. Replaced in the cockpit feature.
-    const body = new THREE.Mesh(
-      new THREE.BoxGeometry(2, 1, 4),
-      new THREE.MeshLambertMaterial({ color: 0xc0392b }),
-    );
-    body.position.y = 0.5;
-    this.object.add(body);
-
     scene.add(this.object);
     this.syncObject();
   }
