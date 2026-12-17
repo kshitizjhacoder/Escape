@@ -7,16 +7,19 @@ export interface ControlElements {
   readonly gas: HTMLElement;
   readonly brake: HTMLElement;
   readonly handbrake: HTMLElement;
+  readonly horn: HTMLElement;
+  readonly lights: HTMLElement;
 }
 
-type Pedal = "gas" | "brake" | "handbrake";
+type Pedal = "gas" | "brake" | "handbrake" | "horn" | "lights";
 
 /**
  * Touch controls with real multi-touch: one thumb steers while the other works the pedals.
  *
  * - Steering: put a thumb anywhere on the wheel area and drag left or right. Letting go
  *   returns the wheel to straight ahead.
- * - Gas, brake and handbrake are held: pressed while a finger is on them.
+ * - Gas, brake, handbrake, horn and lights are held: pressed while a finger is on them.
+ *   (The game switches the headlights each time the lights button goes down.)
  *
  * Every control lets go when its finger lifts or is cancelled, and everything lets go when
  * the page is hidden or loses focus, so a control can never stay stuck on.
@@ -38,6 +41,8 @@ export class TouchControls {
       ["gas", els.gas],
       ["brake", els.brake],
       ["handbrake", els.handbrake],
+      ["horn", els.horn],
+      ["lights", els.lights],
     ] as const) {
       el.addEventListener("pointerdown", (event) => this.onPedalDown(event, pedal));
     }
@@ -49,7 +54,7 @@ export class TouchControls {
       if (document.hidden) this.releaseAll();
     });
     // Stop long-press menus and text selection on the controls.
-    for (const el of [els.steerPad, els.gas, els.brake, els.handbrake]) {
+    for (const el of [els.steerPad, els.gas, els.brake, els.handbrake, els.horn, els.lights]) {
       el.addEventListener("contextmenu", (event) => event.preventDefault());
     }
   }
@@ -61,6 +66,8 @@ export class TouchControls {
       throttle: pedals.has("gas") ? 1 : 0,
       brake: pedals.has("brake") ? 1 : 0,
       handbrake: pedals.has("handbrake"),
+      horn: pedals.has("horn"),
+      lights: pedals.has("lights"),
     };
   }
 
@@ -88,7 +95,7 @@ export class TouchControls {
     if (!this.enabled) return;
     event.preventDefault();
     this.pedalPointers.set(event.pointerId, pedal);
-    if (pedal === "handbrake" && "vibrate" in navigator) navigator.vibrate(25);
+    if ((pedal === "handbrake" || pedal === "lights") && "vibrate" in navigator) navigator.vibrate(25);
     this.emit();
   }
 
@@ -119,6 +126,8 @@ export class TouchControls {
     this.els.gas.classList.toggle("is-pressed", s.throttle > 0);
     this.els.brake.classList.toggle("is-pressed", s.brake > 0);
     this.els.handbrake.classList.toggle("is-pressed", s.handbrake);
+    this.els.horn.classList.toggle("is-pressed", s.horn);
+    this.els.lights.classList.toggle("is-pressed", s.lights);
     this.onChange(s);
   }
 }

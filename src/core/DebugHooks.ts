@@ -29,6 +29,13 @@ export interface DebugSnapshot {
   /** The steering and throttle the car received last frame (keyboard and phone combined). */
   readonly driveSteer: number;
   readonly driveThrottle: number;
+  /** Headlights on, horn sounding, night time. */
+  readonly headlights: boolean;
+  readonly horn: boolean;
+  readonly night: boolean;
+  /** What the dashboard display shows. */
+  readonly gear: string;
+  readonly kmh: number;
   /** City blocks of buildings currently built around the car. */
   readonly cityBlocks: number;
   /** Physics steps in which the car touched a building, tree or lamp. */

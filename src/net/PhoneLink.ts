@@ -1,6 +1,7 @@
 import { defaultPeerFactory, HostPeer, type PeerFactory } from "./HostPeer";
 import {
   clampDrive,
+  parseDriveFields,
   type DriveInput,
   type HostToServer,
   INPUT,
@@ -69,22 +70,11 @@ export function parseServerToHost(raw: string): ServerToHost | null {
     }
     case "pong":
       return typeof m.t === "number" && Number.isFinite(m.t) ? { type: "pong", t: m.t } : null;
-    case "input":
-      return Number.isSafeInteger(m.seq) &&
-        (m.seq as number) >= 0 &&
-        typeof m.steering === "number" &&
-        Number.isFinite(m.steering) &&
-        typeof m.throttle === "number" &&
-        Number.isFinite(m.throttle) &&
-        typeof m.brake === "number" &&
-        Number.isFinite(m.brake) &&
-        typeof m.handbrake === "boolean"
-        ? {
-            type: "input",
-            seq: m.seq as number,
-            ...clampDrive({ steering: m.steering, throttle: m.throttle, brake: m.brake, handbrake: m.handbrake }),
-          }
-        : null;
+    case "input": {
+      if (!Number.isSafeInteger(m.seq) || (m.seq as number) < 0) return null;
+      const drive = parseDriveFields(m);
+      return drive ? { type: "input", seq: m.seq as number, ...drive } : null;
+    }
     default:
       return null;
   }

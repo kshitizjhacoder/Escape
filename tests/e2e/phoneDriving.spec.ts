@@ -88,12 +88,13 @@ test.describe("driving with the phone", () => {
     await touchDown(phone, "#pedal-gas", 2);
     await expect(phone.locator("#pedal-gas")).toHaveClass(/is-pressed/);
     await expect.poll(async () => (await snapshot(page)).driveThrottle).toBe(1);
-    await page.waitForTimeout(1500);
+    // Software rendering draws the city at a few FPS, so wait for speed, not time.
+    await expect.poll(async () => (await snapshot(page)).speed, { timeout: 30_000 }).toBeGreaterThan(5);
     const moving = await snapshot(page);
-    expect(moving.speed).toBeGreaterThan(3);
     expect(moving.z).toBeLessThan(-1);
     expect(moving.phoneFresh).toBe(true);
-    await expect(page.locator("#input-chip")).toHaveText("Phone");
+    // "Phone · WebRTC · 12 ms" or "Phone · WebSocket · …", depending on the path in use.
+    await expect(page.locator("#input-chip")).toHaveText(/^Phone/);
 
     await touchUp(phone, "#pedal-gas", 2);
     await expect.poll(async () => (await snapshot(page)).driveThrottle).toBe(0);
@@ -152,10 +153,12 @@ test.describe("driving with the phone", () => {
     await touchDown(phone, "#pedal-gas", 2);
     await expect.poll(async () => (await snapshot(page)).driveThrottle).toBe(1);
 
-    // Stop the phone sending anything while its connection stays open (like a frozen app).
+    // Stop the phone sending anything while its connections stay open (like a frozen app):
+    // both the WebSocket and the direct WebRTC data channel.
     const quietAt = Date.now();
     await phone.evaluate(() => {
       WebSocket.prototype.send = () => undefined;
+      RTCDataChannel.prototype.send = () => undefined;
     });
     await expect.poll(async () => (await snapshot(page)).driveThrottle, { timeout: 4000, intervals: [100] }).toBe(0);
     const tookMs = Date.now() - quietAt;

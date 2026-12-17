@@ -214,8 +214,43 @@ body.is-driving {
 .controls__pedals {
   grid-area: pedals;
   display: grid;
-  grid-template-rows: auto 1fr;
+  grid-template-rows: auto auto 1fr;
   gap: 10px;
+}
+
+.controls__aux-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.controls__aux {
+  display: grid;
+  place-items: center;
+  min-height: 44px;
+  border-radius: 14px;
+  font-size: 14px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  touch-action: none;
+  transition: transform 0.05s, filter 0.05s;
+}
+
+.controls__aux--lights {
+  background: #12324a;
+  border: 2px solid #2e86de;
+  color: #9fd3ff;
+}
+
+.controls__aux--horn {
+  background: #3b2a10;
+  border: 2px solid #e1a325;
+  color: #ffd27a;
+}
+
+.controls__aux.is-pressed {
+  transform: scale(0.97);
+  filter: brightness(1.6);
 }
 
 .controls__pedal-row {

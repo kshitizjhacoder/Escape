@@ -151,9 +151,40 @@ describe("cockpit view (right-hand drive)", () => {
     }
   });
 
-  it("shows the bonnet just below the clear band", () => {
+  it("puts the dashboard just below the clear band, close in front of the driver", () => {
     const { car } = buildCockpit();
-    expect(firstHit(car, 14, -20)?.object.name).toMatch(/^bonnet/);
+    for (const side of [-30, -20, 20]) {
+      const hit = firstHit(car, 14, side);
+      expect(hit, `side ${side}°`).toBeDefined();
+      expect(hit!.distance).toBeLessThan(1.2);
+    }
+  });
+
+  it("has the parts of the reference cabin: hooded cluster, gear display, centre stack, gear lever and sun visors", () => {
+    const { cockpit } = buildCockpit();
+    for (const name of [
+      CockpitPart.dashboardTop,
+      CockpitPart.clusterHood,
+      CockpitPart.gearDisplay,
+      CockpitPart.centreStack,
+      CockpitPart.gearLever,
+      CockpitPart.sunVisorLeft,
+      CockpitPart.sunVisorRight,
+    ]) {
+      part(cockpit, name);
+    }
+  });
+
+  it("shows the gear display through the wheel, and the gear lever and driver's visor in the default view", () => {
+    const { car, cockpit } = buildCockpit();
+    const camera = driverCamera();
+    const display = part(cockpit, CockpitPart.gearDisplay);
+    expect(onScreen(camera, worldPosition(display))).toBe(true);
+    expect(unobstructed(car, display)).toBe(true);
+    const lever = part(cockpit, CockpitPart.gearLever).localToWorld(new THREE.Vector3(0.012, 0.235, 0));
+    expect(onScreen(camera, lever)).toBe(true);
+    // The driver's visor is in view; the passenger's is off to the left, as in a real car.
+    expect(onScreen(camera, worldPosition(part(cockpit, CockpitPart.sunVisorRight)))).toBe(true);
   });
 
   it("uses a resting camera tilt that looks only slightly down", () => {
@@ -268,11 +299,31 @@ describe("gauges", () => {
     const needle = part(cockpit, CockpitPart.speedNeedle);
     expect(needle.rotation.z).toBeCloseTo(needleAngle(0), 6);
 
-    cockpit.setInstruments(GameConfig.vehicle.maxForwardSpeed / 2, 1);
+    // Half of the 160 km/h dial points straight up.
+    cockpit.setInstruments(80 / 3.6, 1);
     expect(needle.rotation.z).toBeCloseTo(0, 6);
 
-    cockpit.setInstruments(GameConfig.vehicle.maxForwardSpeed, 1);
+    cockpit.setInstruments(160 / 3.6, 1);
     expect(needle.rotation.z).toBeCloseTo(needleAngle(1), 6);
+  });
+
+  it("shows the gear and the speed in km/h on the display", () => {
+    const { cockpit } = buildCockpit();
+    expect(cockpit.readout).toMatchObject({ gear: "N", kmh: 0 });
+    cockpit.setInstruments(0, 1);
+    expect(cockpit.readout.gear).toBe("1");
+    cockpit.setInstruments(25, 1);
+    expect(cockpit.readout).toMatchObject({ gear: "4", kmh: 90 });
+    cockpit.setInstruments(-3, 0);
+    expect(cockpit.readout).toMatchObject({ gear: "R", kmh: 11 });
+  });
+
+  it("lights the headlight, handbrake and horn warning lamps", () => {
+    const { cockpit } = buildCockpit();
+    expect(cockpit.readout).toMatchObject({ headlights: false, handbrake: false, horn: false });
+    cockpit.setIndicators({ headlights: true, handbrake: true, horn: true });
+    cockpit.setInstruments(10, 0);
+    expect(cockpit.readout).toMatchObject({ headlights: true, handbrake: true, horn: true });
   });
 
   it("reads reverse speed on the speedometer too", () => {

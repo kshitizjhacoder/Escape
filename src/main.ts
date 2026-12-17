@@ -5,6 +5,8 @@ import { FixedTimestepLoop } from "./core/GameLoop";
 import { InputManager } from "./core/InputManager";
 import { SceneManager } from "./core/SceneManager";
 import { Cockpit, COCKPIT_LAYER } from "./vehicle/Cockpit";
+import { Headlights } from "./vehicle/Headlights";
+import { Horn } from "./vehicle/Horn";
 import { RearViewMirrors } from "./vehicle/Mirrors";
 import { PlayerVehicle } from "./vehicle/PlayerVehicle";
 import { VehicleCamera } from "./vehicle/VehicleCamera";
@@ -31,6 +33,8 @@ function start(): void {
   mirrors.mountTo(vehicle.object);
   const cockpit = new Cockpit(mirrors.texture);
   vehicle.object.add(cockpit.group);
+  const headlights = new Headlights(vehicle.object);
+  const horn = new Horn();
   const vehicleCamera = new VehicleCamera(view.camera);
   vehicleCamera.mountTo(vehicle.object);
   // The driver sees the world and the cockpit; the mirror camera sees only the world.
@@ -68,6 +72,8 @@ function start(): void {
   );
   phoneLink.start();
   let lastDrive = NEUTRAL_INPUT;
+  // The phone's lights button switches the headlights each time it goes down.
+  let phoneLightsHeld = false;
   let hits = 0;
   const cameraWorld = new THREE.Vector3();
   exposeDebugSnapshot(() => {
@@ -86,6 +92,11 @@ function start(): void {
       phoneDelayMs: phoneLink.delayMs,
       driveSteer: lastDrive.steer,
       driveThrottle: lastDrive.throttle,
+      headlights: headlights.isOn,
+      horn: horn.isOn,
+      night: world.isNight,
+      gear: cockpit.readout.gear,
+      kmh: cockpit.readout.kmh,
       cityBlocks: world.loadedBlocks,
       hits,
       drawCalls: view.renderer.info.render.calls,
@@ -118,6 +129,22 @@ function start(): void {
     const phoneFresh = phoneInput.isFresh(now);
     const drive = started ? mergeInputs(input.readVehicleInput(), phoneInput.read(now)) : NEUTRAL_INPUT;
     lastDrive = drive;
+
+    // Lights (L or the phone's LIGHTS button), night (N) and horn (H or the phone's HORN button).
+    // Key presses are always read, so presses on the linking screen do nothing later.
+    const buttons = phoneInput.readButtons(now);
+    const lightsKey = input.consumeLightsToggle();
+    const nightKey = input.consumeNightToggle();
+    const phoneLightsPressed = buttons.lights && !phoneLightsHeld;
+    phoneLightsHeld = buttons.lights;
+    if (started && (lightsKey || phoneLightsPressed)) headlights.toggle();
+    if (started && nightKey) {
+      world.setNight(!world.isNight);
+      // Headlights come on at dusk and go off at dawn; L still switches them by hand.
+      headlights.set(world.isNight);
+      cockpit.setNight(world.isNight);
+    }
+    horn.set(started && (input.isHornHeld() || buttons.horn));
     if (inputChip) {
       const via = phoneLink.transport(now);
       const delay = phoneLink.delayMs;
@@ -141,6 +168,7 @@ function start(): void {
 
     // Per-frame visuals: steering wheel, gauges, look-around and sway.
     cockpit.setSteer(drive.steer);
+    cockpit.setIndicators({ headlights: headlights.isOn, handbrake: drive.handbrake, horn: horn.isOn });
     cockpit.setInstruments(vehicle.currentState.speed, drive.throttle);
     vehicleCamera.update(
       frameSeconds,

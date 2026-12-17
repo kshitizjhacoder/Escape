@@ -65,15 +65,28 @@ export type Signal =
       readonly sdpMLineIndex: number | null;
     };
 
-/** The phone's controls. Steering -1 (full left) to 1 (full right); throttle and brake 0 to 1. */
+/**
+ * The phone's controls. Steering -1 (full left) to 1 (full right); throttle and brake 0 to 1.
+ * `horn` and `lights` are buttons, true while held; the game switches the headlights each
+ * time the lights button goes down.
+ */
 export interface DriveInput {
   readonly steering: number;
   readonly throttle: number;
   readonly brake: number;
   readonly handbrake: boolean;
+  readonly horn: boolean;
+  readonly lights: boolean;
 }
 
-export const NEUTRAL_DRIVE: DriveInput = { steering: 0, throttle: 0, brake: 0, handbrake: false };
+export const NEUTRAL_DRIVE: DriveInput = {
+  steering: 0,
+  throttle: 0,
+  brake: 0,
+  handbrake: false,
+  horn: false,
+  lights: false,
+};
 
 /** Shown on the phone when it is refused because it is on another network. */
 export const WIFI_REFUSAL_MESSAGE =
@@ -174,10 +187,34 @@ export function clampDrive(input: DriveInput): DriveInput {
     throttle: clamp(input.throttle, 0, 1),
     brake: clamp(input.brake, 0, 1),
     handbrake: input.handbrake,
+    horn: input.horn,
+    lights: input.lights,
   };
 }
 
-const INPUT_KEYS = ["type", "seq", "steering", "throttle", "brake", "handbrake"];
+const INPUT_KEYS = ["type", "seq", "steering", "throttle", "brake", "handbrake", "horn", "lights"];
+
+/** Check the driving fields of an input message. Returns them clamped, or null if any is wrong. */
+export function parseDriveFields(record: Record<string, unknown>): DriveInput | null {
+  if (
+    isFiniteNumber(record.steering) &&
+    isFiniteNumber(record.throttle) &&
+    isFiniteNumber(record.brake) &&
+    typeof record.handbrake === "boolean" &&
+    typeof record.horn === "boolean" &&
+    typeof record.lights === "boolean"
+  ) {
+    return clampDrive({
+      steering: record.steering,
+      throttle: record.throttle,
+      brake: record.brake,
+      handbrake: record.handbrake,
+      horn: record.horn,
+      lights: record.lights,
+    });
+  }
+  return null;
+}
 
 /** True if the object has exactly these keys, no more, no fewer. */
 function hasExactKeys(record: Record<string, unknown>, keys: readonly string[]): boolean {
@@ -261,25 +298,12 @@ export function parseControllerMessage(raw: string): ControllerToServer | null {
   }
   if (
     record.type === "input" &&
-    keys.length === INPUT_KEYS.length &&
-    INPUT_KEYS.every((k) => keys.includes(k)) &&
+    hasExactKeys(record, INPUT_KEYS) &&
     Number.isSafeInteger(record.seq) &&
-    (record.seq as number) >= 0 &&
-    isFiniteNumber(record.steering) &&
-    isFiniteNumber(record.throttle) &&
-    isFiniteNumber(record.brake) &&
-    typeof record.handbrake === "boolean"
+    (record.seq as number) >= 0
   ) {
-    return {
-      type: "input",
-      seq: record.seq as number,
-      ...clampDrive({
-        steering: record.steering,
-        throttle: record.throttle,
-        brake: record.brake,
-        handbrake: record.handbrake,
-      }),
-    };
+    const drive = parseDriveFields(record);
+    return drive ? { type: "input", seq: record.seq as number, ...drive } : null;
   }
   return null;
 }

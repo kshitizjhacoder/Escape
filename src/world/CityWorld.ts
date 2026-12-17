@@ -16,7 +16,8 @@ import {
 } from "./CityLayout";
 import { facadeTexture } from "./FacadeTextures";
 import { GeometryBuilder, SURFACES, type Surface } from "./GeometryBuilder";
-import { seededRandom } from "./Random";
+import { hash3, seededRandom } from "./Random";
+import { type FurnitureDesign, LAMPS, plantingFor, TREES, treeSize } from "./StreetFurniture";
 
 const w = GameConfig.world;
 
@@ -29,8 +30,8 @@ export const ZEBRA_OFFSET = ROAD_HALF_WIDTH + 2;
 export const LAMP_POSITIONS: readonly number[] = [-25, 0, 25];
 export const TREE_POSITIONS: readonly number[] = [-37, -12.5, 12.5, 37];
 
-/** Collision radius of a street tree's trunk and of a lamp post, in metres. */
-export const TREE_TRUNK_RADIUS = 0.25;
+/** Typical collision radius of a street tree's trunk and of a lamp post, in metres. Each design has its own. */
+export const TREE_TRUNK_RADIUS = 0.2;
 export const LAMP_POST_RADIUS = 0.12;
 
 /** Distance from a block centre to the line of street trees and to the line of lamps. */
@@ -50,24 +51,56 @@ export interface FurnitureSpot {
   readonly x: number;
   readonly z: number;
   readonly rotY: number;
+  /** Which sidewalk of the block (0 to 3). */
+  readonly side: number;
 }
 
 /** Every street tree and lamp around the block centred at (cx, cz), in world metres. */
 export function streetFurniture(cx: number, cz: number): FurnitureSpot[] {
   const spots: FurnitureSpot[] = [];
-  for (const side of SIDEWALK_SIDES) {
+  SIDEWALK_SIDES.forEach((side, index) => {
     const at = (line: number, along: number): [number, number] =>
       side.nx !== 0 ? [cx + side.nx * line, cz + along] : [cx + along, cz + side.nz * line];
     for (const along of TREE_POSITIONS) {
       const [x, z] = at(TREE_LINE, along);
-      spots.push({ kind: "tree", x, z, rotY: 0 });
+      spots.push({ kind: "tree", x, z, rotY: 0, side: index });
     }
     for (const along of LAMP_POSITIONS) {
       const [x, z] = at(LAMP_LINE, along);
-      spots.push({ kind: "lamp", x, z, rotY: side.rotY });
+      spots.push({ kind: "lamp", x, z, rotY: side.rotY, side: index });
     }
-  }
+  });
   return spots;
+}
+
+/** A street tree or lamp with its design, size and solid radius chosen. */
+export interface PlacedFurniture {
+  readonly spot: FurnitureSpot;
+  readonly design: FurnitureDesign;
+  readonly size: number;
+  readonly rotY: number;
+  /** Solid radius at the base, in metres. */
+  readonly radius: number;
+}
+
+/**
+ * The trees and lamps of one block. Each sidewalk has one kind of tree and one kind of lamp
+ * (chosen by district), trees vary in size and turn, and the same block always gets the same.
+ */
+export function placeFurniture(seed: number, plan: BlockPlan): PlacedFurniture[] {
+  const { x, z } = blockCentre(plan.bi, plan.bj);
+  const sides = plantingFor(seed, plan.bi, plan.bj, plan.zone);
+  const random = seededRandom(hash3(seed ^ 0x7ee5, plan.bi, plan.bj));
+  return streetFurniture(x, z).map((spot) => {
+    const planting = sides[spot.side] as (typeof sides)[number];
+    if (spot.kind === "tree") {
+      const design = TREES[planting.tree];
+      const size = treeSize(random, planting.tree);
+      return { spot, design, size, rotY: random() * Math.PI * 2, radius: design.radius * size };
+    }
+    const design = LAMPS[planting.lamp];
+    return { spot, design, size: planting.lampSize, rotY: spot.rotY, radius: design.radius };
+  });
 }
 
 /** Ground colour inside a block, by district. */
@@ -82,8 +115,12 @@ export function snapToBlock(v: number): number {
   return Math.round(v / BLOCK) * BLOCK;
 }
 
-/** All geometry of one block (ground plus every building), split by surface. */
-export function buildBlockGeometry(plan: BlockPlan): GeometryBuilder {
+/**
+ * All geometry of one block (ground, every building, and its street trees and lamps), split
+ * by surface. Trees and lamps are not recorded as solid here: their trunk and post outlines
+ * come from `placeFurniture`, at their exact sidewalk positions.
+ */
+export function buildBlockGeometry(plan: BlockPlan, furniture: readonly PlacedFurniture[] = []): GeometryBuilder {
   const b = new GeometryBuilder();
   b.place(0, 0, 0, 0);
   b.box(0, 0, 0, LOT_HALF * 2, LOT_GROUND, LOT_HALF * 2, ZONE_GROUND[plan.zone]);
@@ -92,8 +129,21 @@ export function buildBlockGeometry(plan: BlockPlan): GeometryBuilder {
     b.shade = lot.shade;
     lot.design.build({ b, w: lot.width, d: lot.depth, random: seededRandom(lot.seed) });
   }
+  const { x, z } = blockCentre(plan.bi, plan.bj);
+  b.collide = false;
+  for (const item of furniture) {
+    // A little colour difference between neighbours, so a row of one kind does not look copied.
+    b.shade = 0.9 + ((Math.abs(item.spot.x * 7 + item.spot.z * 13) % 10) / 10) * 0.2;
+    item.design.build(b, { x: item.spot.x - x, y: CURB_HEIGHT, z: item.spot.z - z, rotY: item.rotY, size: item.size });
+  }
+  b.collide = true;
+  b.shade = 1;
   return b;
 }
+
+/** Lighting for day and night. */
+const DAY = { sky: w.skyColor, sun: 1.0, sky_light: 0.75, glow: 0.15, fogNear: w.fogNear, fogFar: w.fogFar } as const;
+const NIGHT = { sky: 0x0c1526, sun: 0.1, sky_light: 0.16, glow: 1.6, fogNear: 40, fogFar: 260 } as const;
 
 interface LoadedBlock {
   readonly bi: number;
@@ -105,11 +155,11 @@ interface LoadedBlock {
 
 /**
  * The city: an endless street grid with sidewalks, markings, trees and lamps, and blocks of
- * buildings built around the car as it drives. No collisions yet.
+ * buildings built around the car as it drives.
  *
- * - Streets, sidewalks, markings, trees and lamps are the same in every block. They are built
+ * - Streets, sidewalks and markings are the same in every block. They are built
  *   once (about 1 km square) and moved with the car in whole blocks, so they never end.
- * - Buildings differ in every block. Blocks within `blockRadius` of the car are built (nearest
+ * - Buildings, street trees and lamps differ in every block. Blocks within `blockRadius` of the car are built (nearest
  *   first, a few per frame), and blocks that fall behind are removed. A block is the same every
  *   time it is built, because its layout comes from the city seed and its position.
  */
@@ -123,13 +173,20 @@ export class CityWorld {
   private pending = 0;
   private nearKey = "";
   private near: Collider[] = [];
+  private readonly sun: THREE.DirectionalLight;
+  private readonly skyLight: THREE.HemisphereLight;
+  private readonly fog: THREE.Fog;
+  private readonly sky: THREE.Color;
+  private night = false;
 
   constructor(
     scene: THREE.Scene,
     private readonly seed: number = w.citySeed,
   ) {
-    scene.background = new THREE.Color(w.skyColor);
-    scene.fog = new THREE.Fog(w.skyColor, w.fogNear, w.fogFar);
+    this.sky = new THREE.Color(w.skyColor);
+    this.fog = new THREE.Fog(w.skyColor, w.fogNear, w.fogFar);
+    scene.background = this.sky;
+    scene.fog = this.fog;
 
     // Asphalt everywhere; blocks and sidewalks sit on top, so the streets are what is left between them.
     this.ground = new THREE.Mesh(
@@ -144,15 +201,37 @@ export class CityWorld {
       plain: new THREE.MeshLambertMaterial({ vertexColors: true }),
       punched: new THREE.MeshLambertMaterial({ vertexColors: true, map: facadeTexture("punched") }),
       glass: new THREE.MeshLambertMaterial({ vertexColors: true, map: facadeTexture("glass") }),
+      leaf: new THREE.MeshLambertMaterial({ vertexColors: true, map: facadeTexture("leaf") }),
+      bark: new THREE.MeshLambertMaterial({ vertexColors: true, map: facadeTexture("bark") }),
+      // Lamp bulbs: a faint glow by day, bright at night.
+      glow: new THREE.MeshLambertMaterial({ vertexColors: true, emissive: 0xffe8b0, emissiveIntensity: DAY.glow }),
     };
 
     this.buildStreets();
     scene.add(this.streets, this.blockRoot);
 
-    const sun = new THREE.DirectionalLight(0xfff4e0, 1.0);
-    sun.position.set(-30, 50, 20);
-    scene.add(sun);
-    scene.add(new THREE.HemisphereLight(0xd6e6f5, 0x56653f, 0.75));
+    this.sun = new THREE.DirectionalLight(0xfff4e0, DAY.sun);
+    this.sun.position.set(-30, 50, 20);
+    this.skyLight = new THREE.HemisphereLight(0xd6e6f5, 0x56653f, DAY.sky_light);
+    scene.add(this.sun, this.skyLight);
+  }
+
+  /** True at night. */
+  get isNight(): boolean {
+    return this.night;
+  }
+
+  /** Switch between day and night: darker sky and fog, dim sun, street lamps lit. */
+  setNight(night: boolean): void {
+    this.night = night;
+    const look = night ? NIGHT : DAY;
+    this.sky.setHex(look.sky);
+    this.fog.color.setHex(look.sky);
+    this.fog.near = look.fogNear;
+    this.fog.far = look.fogFar;
+    this.sun.intensity = look.sun;
+    this.skyLight.intensity = look.sky_light;
+    (this.materials.glow as THREE.MeshLambertMaterial).emissiveIntensity = look.glow;
   }
 
   /** Number of blocks of buildings currently built. */
@@ -235,7 +314,9 @@ export class CityWorld {
   }
 
   private load(bi: number, bj: number): LoadedBlock {
-    const builder = buildBlockGeometry(planBlock(this.seed, bi, bj));
+    const plan = planBlock(this.seed, bi, bj);
+    const furniture = placeFurniture(this.seed, plan);
+    const builder = buildBlockGeometry(plan, furniture);
     const group = new THREE.Group();
     const { x, z } = blockCentre(bi, bj);
     // Building outlines are block-local; move them to world metres. Add the sidewalk trees and lamps.
@@ -244,8 +325,8 @@ export class CityWorld {
         ? { kind: "box", minX: c.minX + x, maxX: c.maxX + x, minZ: c.minZ + z, maxZ: c.maxZ + z }
         : { kind: "circle", x: c.x + x, z: c.z + z, r: c.r },
     );
-    for (const spot of streetFurniture(x, z)) {
-      colliders.push({ kind: "circle", x: spot.x, z: spot.z, r: spot.kind === "tree" ? TREE_TRUNK_RADIUS : LAMP_POST_RADIUS });
+    for (const item of furniture) {
+      colliders.push({ kind: "circle", x: item.spot.x, z: item.spot.z, r: item.radius });
     }
     group.position.set(x, 0, z);
     for (const surface of SURFACES) {
@@ -271,7 +352,7 @@ export class CityWorld {
     this.nearKey = "";
   }
 
-  /** The repeating street pattern: sidewalks, centre dashes, zebra crossings, trees and lamps. */
+  /** The repeating street pattern: sidewalks, centre dashes and zebra crossings. */
   private buildStreets(): void {
     const n = Math.round(w.streetHalfExtent / BLOCK);
     const blocks: { x: number; z: number }[] = [];
@@ -349,46 +430,10 @@ export class CityWorld {
       }
     }
 
-    // Street trees and lamps along every sidewalk. Lamps lean their arm out over the street.
-    const treeBuilder = new GeometryBuilder();
-    treeBuilder.cylinder(0, 0, 0, 0.14, 0.18, 2.2, 0x5a3f2a, 6);
-    treeBuilder.cylinder(0, 2.0, 0, 1.2, 1.55, 1.3, 0x3d6b30, 7);
-    treeBuilder.cylinder(0, 3.3, 0, 1.55, 0, 1.8, 0x467a36, 7);
-    const lampBuilder = new GeometryBuilder();
-    lampBuilder.cylinder(0, 0, 0, 0.09, 0.07, 6.5, 0x4a4f55, 6);
-    lampBuilder.box(0, 6.3, 0.8, 0.12, 0.12, 1.6, 0x4a4f55);
-    lampBuilder.box(0, 6.15, 1.5, 0.35, 0.15, 0.6, 0xfff1c0);
-    const furniture = new THREE.MeshLambertMaterial({ vertexColors: true });
-    const sidesPerBlock = 4;
-    const trees = new THREE.InstancedMesh(
-      treeBuilder.toGeometry("plain") as THREE.BufferGeometry,
-      furniture,
-      blocks.length * sidesPerBlock * TREE_POSITIONS.length,
-    );
-    const lamps = new THREE.InstancedMesh(
-      lampBuilder.toGeometry("plain") as THREE.BufferGeometry,
-      furniture,
-      blocks.length * sidesPerBlock * LAMP_POSITIONS.length,
-    );
-    const random = seededRandom(this.seed ^ 0x2545f491);
-    const treeScale = new THREE.Vector3();
-    let t = 0;
-    let l = 0;
-    for (const c of blocks) {
-      for (const spot of streetFurniture(c.x, c.z)) {
-        if (spot.kind === "tree") {
-          treeScale.setScalar(0.85 + random() * 0.35);
-          place(trees, t++, spot.x, CURB_HEIGHT, spot.z, random() * Math.PI * 2, treeScale);
-        } else {
-          place(lamps, l++, spot.x, CURB_HEIGHT, spot.z, spot.rotY);
-        }
-      }
-    }
-
-    for (const mesh of [sidewalks, dashes, zebras, trees, lamps]) {
+    for (const mesh of [sidewalks, dashes, zebras]) {
       mesh.instanceMatrix.needsUpdate = true;
       mesh.computeBoundingSphere();
     }
-    this.streets.add(sidewalks, dashes, zebras, trees, lamps);
+    this.streets.add(sidewalks, dashes, zebras);
   }
 }

@@ -5,8 +5,12 @@ import {
   clampLookYaw,
   cockpitSway,
   lowPass,
+  gearFor,
   needleAngle,
+  speedoFraction,
+  TACH_GEARS,
   tachFraction,
+  toKmh,
 } from "../../src/vehicle/CockpitMotion";
 
 describe("needleAngle", () => {
@@ -119,5 +123,35 @@ describe("cockpitSway", () => {
     const slow = Math.abs(cockpitSway(0, 1, MAX_SPEED * 0.3, MAX_SPEED).roll);
     const fast = Math.abs(cockpitSway(0, 1, MAX_SPEED, MAX_SPEED).roll);
     expect(fast).toBeGreaterThan(slow);
+  });
+});
+
+describe("gear display", () => {
+  const max = GameConfig.vehicle.maxForwardSpeed;
+
+  it("shows N at a standstill, 1 when pulling away, R when reversing", () => {
+    expect(gearFor(0, max, 0)).toBe("N");
+    expect(gearFor(0, max, 1)).toBe("1");
+    expect(gearFor(-2, max, 0)).toBe("R");
+  });
+
+  it("goes up one gear per fifth of top speed, never past 5", () => {
+    const gears = [0.05, 0.25, 0.45, 0.65, 0.85, 1, 1.3].map((f) => gearFor(f * max, max, 1));
+    expect(gears).toEqual(["1", "2", "3", "4", "5", "5", "5"]);
+  });
+
+  it("changes gear where the rev counter drops back", () => {
+    for (let g = 1; g < TACH_GEARS; g += 1) {
+      const shift = (g / TACH_GEARS) * max;
+      expect(tachFraction(shift - 0.01, max, 1)).toBeGreaterThan(tachFraction(shift + 0.01, max, 1));
+      expect(gearFor(shift + 0.01, max, 1)).toBe(String(g + 1));
+    }
+  });
+
+  it("converts speed to whole km/h and to the 160 km/h dial", () => {
+    expect(toKmh(10)).toBe(36);
+    expect(toKmh(-10)).toBe(36);
+    expect(speedoFraction(80 / 3.6)).toBeCloseTo(0.5, 9);
+    expect(speedoFraction(1000)).toBe(1);
   });
 });

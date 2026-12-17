@@ -91,6 +91,27 @@ export const GameConfig = {
      * of this (lower-right), so the needle sweeps clockwise through the top of the dial.
      */
     needleSweep: 2.36,
+    /** Full scale of the speedometer in km/h (the car tops out at about 126). */
+    speedoMaxKmh: 160,
+  },
+
+  /** Headlights and horn. */
+  lights: {
+    /** Brightness of each headlight in candela while on. */
+    headlightIntensity: 380,
+    /** How far the headlights reach, in metres. */
+    headlightRange: 90,
+    /** Half-angle of each beam in radians, and how soft its edge is (0 hard, 1 soft). */
+    headlightAngle: 0.42,
+    headlightPenumbra: 0.55,
+    /** Where the beams aim: this far ahead on the road, in metres. */
+    headlightAim: 28,
+  },
+  horn: {
+    /** The two notes of the horn, in hertz (a major third, like most car horns). */
+    notes: [349, 440],
+    /** Loudness from 0 to 1. */
+    volume: 0.18,
   },
 
   /**

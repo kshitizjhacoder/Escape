@@ -25,6 +25,12 @@ export class PhoneInput {
     return this.latest !== null && now - this.receivedAt <= INPUT.neutralTimeoutMs;
   }
 
+  /** The phone's horn and lights buttons, both released if the phone is silent. */
+  readButtons(now: number): { horn: boolean; lights: boolean } {
+    if (!this.isFresh(now) || this.latest === null) return { horn: false, lights: false };
+    return { horn: this.latest.horn, lights: this.latest.lights };
+  }
+
   /** The phone's controls as car input, or neutral if they are missing or too old. */
   read(now: number): VehicleInput {
     if (!this.isFresh(now) || this.latest === null) {

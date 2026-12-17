@@ -72,6 +72,8 @@ const touch = new TouchControls(
     gas: byId<HTMLElement>("pedal-gas"),
     brake: byId<HTMLElement>("pedal-brake"),
     handbrake: byId<HTMLElement>("btn-handbrake"),
+    horn: byId<HTMLElement>("btn-horn"),
+    lights: byId<HTMLElement>("btn-lights"),
   },
   (state) => sender.update(state),
 );
