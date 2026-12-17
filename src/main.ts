@@ -4,43 +4,12 @@ import { GameConfig } from "./core/GameConfig";
 import { FixedTimestepLoop } from "./core/GameLoop";
 import { InputManager } from "./core/InputManager";
 import { SceneManager } from "./core/SceneManager";
+import { Cockpit, COCKPIT_LAYER } from "./vehicle/Cockpit";
+import { RearViewMirrors } from "./vehicle/Mirrors";
 import { PlayerVehicle } from "./vehicle/PlayerVehicle";
-import { stepVehicle, type VehicleState } from "./vehicle/VehiclePhysics";
-
-/** Flat test world: ground, a road along Z, and light. No obstacles yet. */
-function buildTestWorld(scene: THREE.Scene): void {
-  const ground = new THREE.Mesh(
-    new THREE.PlaneGeometry(400, 400),
-    new THREE.MeshLambertMaterial({ color: 0x4f7a3a }),
-  );
-  ground.rotation.x = -Math.PI / 2;
-  scene.add(ground);
-
-  // Flat test road along the Z axis (the vertical slice driving surface).
-  const road = new THREE.Mesh(
-    new THREE.PlaneGeometry(12, 400),
-    new THREE.MeshLambertMaterial({ color: 0x333333 }),
-  );
-  road.rotation.x = -Math.PI / 2;
-  road.position.y = 0.01;
-  scene.add(road);
-
-  const sun = new THREE.DirectionalLight(0xffffff, 1.0);
-  sun.position.set(20, 40, 10);
-  scene.add(sun);
-  scene.add(new THREE.AmbientLight(0xffffff, 0.4));
-}
-
-/**
- * Chase camera behind the car. Temporary: the cockpit camera replaces it in the next feature.
- * Forward in physics is (sin heading, -cos heading) on the ground plane.
- */
-function placeChaseCamera(camera: THREE.PerspectiveCamera, car: VehicleState): void {
-  const forwardX = Math.sin(car.heading);
-  const forwardZ = -Math.cos(car.heading);
-  camera.position.set(car.x - forwardX * 8, 3, car.z - forwardZ * 8);
-  camera.lookAt(car.x + forwardX * 2, 0.8, car.z + forwardZ * 2);
-}
+import { VehicleCamera } from "./vehicle/VehicleCamera";
+import { stepVehicle } from "./vehicle/VehiclePhysics";
+import { TestWorld } from "./world/TestWorld";
 
 function start(): void {
   const container = document.getElementById("game");
@@ -50,10 +19,32 @@ function start(): void {
   }
 
   const view = new SceneManager(container);
-  buildTestWorld(view.scene);
+  const world = new TestWorld(view.scene);
+
+  // The car, its mirrors, its cockpit, and the cockpit camera at the driver's eyes.
   const vehicle = new PlayerVehicle(view.scene);
+  const mirrors = new RearViewMirrors();
+  mirrors.mountTo(vehicle.object);
+  const cockpit = new Cockpit(mirrors.texture);
+  vehicle.object.add(cockpit.group);
+  const vehicleCamera = new VehicleCamera(view.camera);
+  vehicleCamera.mountTo(vehicle.object);
+  // The driver sees the world and the cockpit; the mirror camera sees only the world.
+  view.camera.layers.enable(COCKPIT_LAYER);
+
   const input = new InputManager(window);
-  exposeDebugSnapshot(() => ({ ...vehicle.currentState }));
+  const cameraWorld = new THREE.Vector3();
+  exposeDebugSnapshot(() => {
+    view.camera.getWorldPosition(cameraWorld);
+    return {
+      ...vehicle.currentState,
+      cameraX: cameraWorld.x,
+      cameraY: cameraWorld.y,
+      cameraZ: cameraWorld.z,
+      lookYaw: vehicleCamera.currentLookYaw,
+      mirrorFrames: mirrors.renderCount,
+    };
+  });
 
   const loop = new FixedTimestepLoop(GameConfig.physicsStep, GameConfig.maxFrameTime);
 
@@ -84,7 +75,22 @@ function start(): void {
       );
     }
 
-    placeChaseCamera(view.camera, vehicle.currentState);
+    // Per-frame visuals: steering wheel, gauges, look-around and sway.
+    const drive = input.readVehicleInput();
+    cockpit.setSteer(drive.steer);
+    cockpit.setInstruments(vehicle.currentState.speed, drive.throttle);
+    vehicleCamera.update(
+      frameSeconds,
+      vehicle.currentState,
+      drive.steer,
+      input.isLookHeld(),
+      GameConfig.vehicle.maxForwardSpeed,
+    );
+
+    // Keep the endless road around the car, then draw the mirrors (every few frames)
+    // into their texture, then the driver's view.
+    world.update(vehicle.currentState.x, vehicle.currentState.z);
+    mirrors.render(view.renderer, view.scene);
     view.render();
 
     fpsFrames += 1;

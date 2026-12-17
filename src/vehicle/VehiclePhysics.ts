@@ -110,8 +110,16 @@ export function stepVehicle(
   const steerAngle =
     (input.steer * c.maxSteerAngle) / (1 + Math.abs(v) * c.steerSpeedFalloff);
   let yawRate = (v * Math.tan(steerAngle)) / c.wheelbase;
+
+  // Grip limit: sideways acceleration (speed × yaw rate) cannot exceed maxLateralAccel.
+  // The handbrake loosens the rear and allows more rotation, for drifting.
+  const gripScale = input.handbrake ? c.handbrakeYawBoost : 1;
   if (input.handbrake) {
     yawRate *= c.handbrakeYawBoost;
+  }
+  if (v !== 0) {
+    const maxYawRate = (c.maxLateralAccel * gripScale) / Math.abs(v);
+    yawRate = clamp(yawRate, -maxYawRate, maxYawRate);
   }
   const heading = state.heading + yawRate * dt;
 

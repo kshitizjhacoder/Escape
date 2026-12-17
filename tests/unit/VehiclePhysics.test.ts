@@ -152,6 +152,23 @@ describe("stepVehicle: steering", () => {
     expect(curvatureAt(30)).toBeLessThan(curvatureAt(5));
   });
 
+  it("never turns harder than the tyre grip limit allows, at any speed", () => {
+    for (const speed of [3, 8, 15, 25, 33]) {
+      const start: VehicleState = { ...REST_STATE, speed };
+      const next = stepVehicle(start, { ...NEUTRAL_INPUT, steer: 1 }, DT);
+      const yawRate = (next.heading - start.heading) / DT;
+      const lateralAccel = Math.abs(speed * yawRate);
+      expect(lateralAccel).toBeLessThanOrEqual(c.maxLateralAccel + 1e-9);
+    }
+  });
+
+  it("turns a reasonable amount at city speed: under 30 degrees in 0.4 s at 15 m/s", () => {
+    const start: VehicleState = { ...REST_STATE, speed: 15 };
+    const after = run(start, { ...NEUTRAL_INPUT, throttle: 0.3, steer: 1 }, 0.4);
+    expect(after.heading).toBeGreaterThan(0);
+    expect(after.heading).toBeLessThan(30 * (Math.PI / 180));
+  });
+
   it("handbrake turns the car more sharply while moving", () => {
     const steerInput: VehicleInput = { ...NEUTRAL_INPUT, steer: 1 };
     const normal = stepVehicle(cruising, steerInput, DT).heading;

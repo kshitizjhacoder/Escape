@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { verticalFovFor } from "./CameraFov";
 import { GameConfig } from "./GameConfig";
 
 /**
@@ -19,11 +20,13 @@ export class SceneManager {
     container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x87a7c4);
+    // Sky colour and fog are set by the world (src/world/TestWorld.ts).
+    this.scene.background = new THREE.Color(GameConfig.world.skyColor);
 
+    const aspect = window.innerWidth / window.innerHeight;
     this.camera = new THREE.PerspectiveCamera(
-      GameConfig.cameraFov,
-      window.innerWidth / window.innerHeight,
+      verticalFovFor(aspect),
+      aspect,
       GameConfig.cameraNear,
       GameConfig.cameraFar,
     );
@@ -43,6 +46,7 @@ export class SceneManager {
 
   private readonly handleResize = (): void => {
     this.camera.aspect = window.innerWidth / window.innerHeight;
+    this.camera.fov = verticalFovFor(this.camera.aspect);
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(window.innerWidth, window.innerHeight);
   };
