@@ -21,12 +21,35 @@ describe("engineVoice", () => {
 
   it("fires faster as the revs rise", () => {
     expect(at("3", 0.6).firingHz).toBeGreaterThan(at("3", 0.3).firingHz);
-    // Four-cylinder four-stroke: two firings per crank turn.
+    // Twin-rotor rotary: two exhaust events per eccentric-shaft turn.
     expect(at("3", 0.5).firingHz).toBeCloseTo((4000 / 60) * 2);
   });
 
   it("sounds mellower (lower cut-off) in the calm gears", () => {
     expect(at("4").cutoffHz).toBeLessThan(at("2").cutoffHz);
+    expect(at("4").toneHz).toBeLessThan(at("2").toneHz);
+  });
+
+  it("drives the growl harder in first and second than from third up", () => {
+    for (const low of ["1", "2"]) {
+      for (const high of ["3", "4", "5"]) expect(at(low).drive).toBeGreaterThan(at(high).drive);
+    }
+  });
+
+  it("idles lumpy and howls smoothly, with sharper, raspier pulses on the throttle", () => {
+    const idle = at("N", 0, 0);
+    const howl = at("3", 0.85, 1);
+    expect(idle.rpm).toBe(850);
+    expect(idle.jitter.amp).toBeGreaterThan(howl.jitter.amp * 2);
+    expect(idle.jitter.lope).toBeGreaterThan(howl.jitter.lope * 2);
+    expect(howl.pulse.width).toBeLessThan(idle.pulse.width);
+    expect(howl.pulse.rasp).toBeGreaterThan(idle.pulse.rasp);
+    expect(howl.intake).toBeGreaterThan(idle.intake);
+    expect(howl.toneHz).toBeGreaterThan(idle.toneHz);
+  });
+
+  it("a damaged engine's pulses are more uneven", () => {
+    expect(at("3", 0.4, 0.5, 1).jitter.amp).toBeGreaterThan(at("3", 0.4, 0.5, 0).jitter.amp);
   });
 
   it("sounds the same as before with no damage", () => {
@@ -139,5 +162,14 @@ describe("CarAudio without Web Audio", () => {
       audio.update({ gear: "2", rpmFraction: 0.4, throttle: 1, running: true, slide: 3, damage: 0.8 }),
     ).not.toThrow();
     expect(() => audio.tick(true)).not.toThrow();
+  });
+
+  it("accepts every ignition state, and none", () => {
+    const audio = new CarAudio();
+    const base = { gear: "N", rpmFraction: 0, throttle: 0, running: true, slide: 0 } as const;
+    for (const ignition of ["off", "cranking", "running", "off"] as const) {
+      expect(() => audio.update({ ...base, ignition })).not.toThrow();
+    }
+    expect(() => audio.update(base)).not.toThrow();
   });
 });

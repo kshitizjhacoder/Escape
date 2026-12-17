@@ -18,6 +18,7 @@ const GAME_KEYS = new Set([
   "KeyN",
   "KeyQ",
   "KeyE",
+  "KeyI",
 ]);
 
 /**
@@ -28,7 +29,7 @@ const GAME_KEYS = new Set([
 export class InputManager {
   private readonly held = new Set<string>();
   private resetRequested = false;
-  /** Keys pressed since they were last asked about (for toggles: L lights, N night). */
+  /** Keys pressed since they were last asked about (for toggles: L lights, N night, I ignition). */
   private readonly pressed = new Set<string>();
 
   constructor(private readonly target: Window) {
@@ -64,6 +65,11 @@ export class InputManager {
   /** True once per press of L (headlights on or off). */
   consumeLightsToggle(): boolean {
     return this.pressed.delete("KeyL");
+  }
+
+  /** True once per press of I (ignition: engine on or off). */
+  consumeIgnitionToggle(): boolean {
+    return this.pressed.delete("KeyI");
   }
 
   /** True once per press of N (day or night). */

@@ -52,12 +52,36 @@ export function isOnRoad(x: number, z: number): boolean {
   return distanceToLine(x, 0) <= ROAD_HALF_WIDTH || distanceToLine(z, BLOCK / 2) <= ROAD_HALF_WIDTH;
 }
 
+/** The 4 × 5 blocks around the start: always downtown, never a park. */
+function isDowntownCore(bi: number, bj: number): boolean {
+  return Math.abs(bi + 0.5) <= 1.5 && Math.abs(bj) <= 2;
+}
+
+/** Chance that a block is a park (lawn, paths and trees, no buildings), by district. */
+const PARK_CHANCE: Record<Zone, number> = { residential: 0.2, commercial: 0.1, industrial: 0.05 };
+
+/**
+ * Parks always present: the block on the left of the starting street, just past downtown
+ * (300 m straight ahead of the spawn), so the first drive passes a park.
+ */
+export const FEATURED_PARKS: readonly (readonly [number, number])[] = [[-1, -3]];
+
+/**
+ * True if the block is a park: grass with crossing paths and trees, and no buildings.
+ * Cheap (no layout is planned), so it can be asked for any point every frame.
+ */
+export function isPark(seed: number, bi: number, bj: number): boolean {
+  if (FEATURED_PARKS.some(([pi, pj]) => pi === bi && pj === bj)) return true;
+  if (isDowntownCore(bi, bj)) return false;
+  return seededRandom(hash3(seed ^ 0x9a7c3, bi, bj))() < PARK_CHANCE[zoneOf(seed, bi, bj)];
+}
+
 /**
  * District of a block. The blocks around the start are downtown (commercial), so the first
  * thing the player sees is the city centre. Elsewhere, groups of 3 × 3 blocks share a district.
  */
 export function zoneOf(seed: number, bi: number, bj: number): Zone {
-  if (Math.abs(bi + 0.5) <= 1.5 && Math.abs(bj) <= 2) return "commercial";
+  if (isDowntownCore(bi, bj)) return "commercial";
   const roll = seededRandom(hash3(seed ^ 0x5bd1e995, Math.floor(bi / 3), Math.floor(bj / 3)))();
   if (roll < 0.45) return "residential";
   if (roll < 0.8) return "commercial";
@@ -84,6 +108,8 @@ export interface BlockPlan {
   readonly bi: number;
   readonly bj: number;
   readonly zone: Zone;
+  /** A park: lawn, paths and trees instead of buildings (`lots` is empty). */
+  readonly park: boolean;
   readonly lots: readonly Lot[];
 }
 
@@ -123,6 +149,7 @@ const SIDES = [
  */
 export function planBlock(seed: number, bi: number, bj: number): BlockPlan {
   const zone = zoneOf(seed, bi, bj);
+  if (isPark(seed, bi, bj)) return { bi, bj, zone, park: true, lots: [] };
   const random = seededRandom(hash3(seed, bi, bj));
   const designs = designsFor(zone);
   const lots: Lot[] = [];
@@ -174,5 +201,5 @@ export function planBlock(seed: number, bi: number, bj: number): BlockPlan {
     }
   }
 
-  return { bi, bj, zone, lots };
+  return { bi, bj, zone, park: false, lots };
 }

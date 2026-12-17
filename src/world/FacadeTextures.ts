@@ -78,13 +78,33 @@ export function barkPixel(x: number, y: number): RGB {
   return [g, g, g];
 }
 
-export type DetailKind = "punched" | "glass" | "leaf" | "bark";
+/**
+ * Lawn seen from above: soft patches of lighter and darker grass, fine blade speckle, a few
+ * dark gaps and bright blade tips, and faint dry (warmer) patches. Near-grey, so the vertex
+ * colour gives each district its green; the slight warmth survives the tint as hue variation.
+ */
+export function grassPixel(x: number, y: number): RGB {
+  const patches = tiledNoise(x, y, 32, 61) * 0.45 + tiledNoise(x, y, 8, 67) * 0.3;
+  const blades = noise(x, y, 71) * 0.25;
+  let v = 120 + (patches + blades) * 120;
+  const speck = noise(x, y, 83);
+  if (speck > 0.94) v -= 45; // shadow between blades
+  else if (speck < 0.04) v += 35; // a sunlit tip
+  const dry = Math.max(0, tiledNoise(x, y, 16, 89) - 0.62) * 2.6; // 0 to about 1 in a few patches
+  const g = Math.max(0, Math.min(255, Math.round(v)));
+  const r = Math.max(0, Math.min(255, Math.round(v * (0.94 + dry * 0.25))));
+  const b = Math.max(0, Math.min(255, Math.round(v * (0.9 - dry * 0.15))));
+  return [r, g, b];
+}
+
+export type DetailKind = "punched" | "glass" | "leaf" | "bark" | "grass";
 
 const PIXELS: Record<DetailKind, (x: number, y: number) => RGB> = {
   punched: punchedPixel,
   glass: glassPixel,
   leaf: leafPixel,
   bark: barkPixel,
+  grass: grassPixel,
 };
 
 /** Build a repeating facade texture. Works without a browser (no canvas), so tests can build the city. */

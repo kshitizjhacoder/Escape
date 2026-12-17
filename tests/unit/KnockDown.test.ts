@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { describe, expect, it } from "vitest";
 import { GameConfig } from "../../src/core/GameConfig";
 import type { Collider } from "../../src/physics/Collision";
-import { blockCentre, blockOf, planBlock } from "../../src/world/CityLayout";
+import { blockCentre, blockOf, FEATURED_PARKS, LOT_GROUND, planBlock } from "../../src/world/CityLayout";
 import { buildBlockGeometry, CityWorld, placeFurniture } from "../../src/world/CityWorld";
 import { SURFACES, type Surface, type VertexRanges } from "../../src/world/GeometryBuilder";
 
@@ -132,5 +132,34 @@ describe("knocking down street trees and lamps", () => {
     const { world } = city();
     expect(world.knockDown({ kind: "circle", x: 12345.6, z: -9876.5, r: 0.2, what: "tree" }, 1, 0)).toBe(false);
     expect(world.fallenCount).toBe(0);
+  });
+
+  it("knocks over a park tree onto the lawn and removes its outline", () => {
+    const [bi, bj] = FEATURED_PARKS[0]!;
+    const world = new CityWorld(new THREE.Scene());
+    const { x, z } = blockCentre(bi, bj);
+    const plan = planBlock(SEED, bi, bj);
+    const furniture = placeFurniture(SEED, plan);
+    const index = furniture.findIndex((f) => f.spot.side === -1);
+    const tree = furniture[index]!;
+    const ranges = buildBlockGeometry(plan, furniture).furnitureRanges[index]!;
+    const collider = world
+      .collidersNear(x, z)
+      .find((c) => c.kind === "circle" && Math.abs(c.x - tree.spot.x) < 1e-6 && Math.abs(c.z - tree.spot.z) < 1e-6);
+    expect(collider).toBeDefined();
+    expect(world.knockDown(collider!, 1, 0)).toBe(true);
+    expect(world.collidersNear(x, z)).not.toContain(collider);
+    const arrays: Partial<Record<Surface, Float32Array>> = {};
+    for (const child of world.blockGroup(bi, bj)?.children ?? []) {
+      if (child instanceof THREE.Mesh) {
+        arrays[child.name as Surface] = (child.geometry.getAttribute("position") as THREE.BufferAttribute).array as Float32Array;
+      }
+    }
+    const lying = itemVertices(arrays, ranges);
+    // The foot of the trunk rests on the lawn, not sunk into it; the tree lies low.
+    const foot = lying.filter((v) => Math.hypot(v[0] - (tree.spot.x - x), v[2] - (tree.spot.z - z)) < 0.6);
+    expect(foot.length).toBeGreaterThan(0);
+    expect(Math.min(...foot.map((v) => v[1]))).toBeGreaterThan(LOT_GROUND - 0.01);
+    expect(Math.max(...lying.map((v) => v[1]))).toBeLessThan(6);
   });
 });

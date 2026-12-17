@@ -48,6 +48,11 @@ export interface DebugSnapshot {
   readonly cityBlocks: number;
   /** Physics steps in which the car touched a building, tree or lamp. */
   readonly hits: number;
+  /** Engine state ("off", "cranking" or "running") and fuel left (0 to 1). */
+  readonly ignition: "off" | "cranking" | "running";
+  readonly fuel: number;
+  /** What the tyres are on. */
+  readonly ground: "asphalt" | "sidewalk" | "grass";
   /** Draw calls and triangles of the last main-view render. */
   readonly drawCalls: number;
   readonly triangles: number;

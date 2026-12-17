@@ -15,9 +15,20 @@ import {
   SIDEWALK,
 } from "./CityLayout";
 import { facadeTexture } from "./FacadeTextures";
-import { GeometryBuilder, SURFACES, type Surface, type VertexRanges } from "./GeometryBuilder";
-import { hash3, seededRandom } from "./Random";
-import { type FurnitureDesign, LAMPS, plantingFor, TREES, treeSize } from "./StreetFurniture";
+import { type Facade, GeometryBuilder, SURFACES, type Surface, type VertexRanges } from "./GeometryBuilder";
+import {
+  GRASS_TILE,
+  type Ground,
+  groundAt,
+  isGreen,
+  PARK_PATH_HALF,
+  VERGE_END,
+  VERGE_HEIGHT,
+  VERGE_INNER,
+  VERGE_OUTER,
+} from "./Ground";
+import { between, hash3, pick, seededRandom } from "./Random";
+import { type FurnitureDesign, LAMPS, plantingFor, type TreeKind, TREES, treeSize } from "./StreetFurniture";
 
 const w = GameConfig.world;
 
@@ -51,7 +62,7 @@ export interface FurnitureSpot {
   readonly x: number;
   readonly z: number;
   readonly rotY: number;
-  /** Which sidewalk of the block (0 to 3). */
+  /** Which sidewalk of the block (0 to 3), or -1 for a tree standing in a park. */
   readonly side: number;
 }
 
@@ -81,26 +92,95 @@ export interface PlacedFurniture {
   readonly rotY: number;
   /** Solid radius at the base, in metres. */
   readonly radius: number;
+  /** Height it stands on: the sidewalk for street trees and lamps, the lawn for park trees. */
+  readonly baseY: number;
+  /** Height of the ground it lies on once knocked over: the road, or the lawn. */
+  readonly fallY: number;
+}
+
+/** Park trees: the mix, how many, how far apart, and how far they keep from the paths and the lot edge. */
+const PARK_TREES: readonly TreeKind[] = ["oak", "oak", "oak", "birch", "pine", "blossom", "poplar"];
+const PARK_TREE_COUNT = 18;
+const PARK_TREE_SPACING = 7;
+const PARK_TREE_CLEAR = PARK_PATH_HALF + 2.5;
+const PARK_TREE_EDGE = LOT_HALF - 3;
+
+/** Trees scattered over a park's four lawns (block-local positions), never on the paths. */
+export function parkTreeSpots(seed: number, bi: number, bj: number): { x: number; z: number; kind: TreeKind }[] {
+  const random = seededRandom(hash3(seed ^ 0x9a4b, bi, bj));
+  const spots: { x: number; z: number; kind: TreeKind }[] = [];
+  for (let tries = 0; tries < 200 && spots.length < PARK_TREE_COUNT; tries += 1) {
+    const x = (random() < 0.5 ? -1 : 1) * between(random, PARK_TREE_CLEAR, PARK_TREE_EDGE);
+    const z = (random() < 0.5 ? -1 : 1) * between(random, PARK_TREE_CLEAR, PARK_TREE_EDGE);
+    const kind = pick(random, PARK_TREES);
+    if (spots.every((s) => Math.hypot(s.x - x, s.z - z) >= PARK_TREE_SPACING)) spots.push({ x, z, kind });
+  }
+  return spots;
 }
 
 /**
  * The trees and lamps of one block. Each sidewalk has one kind of tree and one kind of lamp
  * (chosen by district), trees vary in size and turn, and the same block always gets the same.
+ * A park also gets trees scattered over its lawns (after the street ones).
  */
 export function placeFurniture(seed: number, plan: BlockPlan): PlacedFurniture[] {
   const { x, z } = blockCentre(plan.bi, plan.bj);
   const sides = plantingFor(seed, plan.bi, plan.bj, plan.zone);
   const random = seededRandom(hash3(seed ^ 0x7ee5, plan.bi, plan.bj));
-  return streetFurniture(x, z).map((spot) => {
+  const placed: PlacedFurniture[] = streetFurniture(x, z).map((spot) => {
     const planting = sides[spot.side] as (typeof sides)[number];
+    const at = { baseY: CURB_HEIGHT, fallY: 0 };
     if (spot.kind === "tree") {
       const design = TREES[planting.tree];
       const size = treeSize(random, planting.tree);
-      return { spot, design, size, rotY: random() * Math.PI * 2, radius: design.radius * size };
+      return { spot, design, size, rotY: random() * Math.PI * 2, radius: design.radius * size, ...at };
     }
     const design = LAMPS[planting.lamp];
-    return { spot, design, size: planting.lampSize, rotY: spot.rotY, radius: design.radius };
+    return { spot, design, size: planting.lampSize, rotY: spot.rotY, radius: design.radius, ...at };
   });
+  if (plan.park) {
+    for (const tree of parkTreeSpots(seed, plan.bi, plan.bj)) {
+      const design = TREES[tree.kind];
+      // A little bigger than street trees: they have room to grow.
+      const size = treeSize(random, tree.kind) * 1.15;
+      placed.push({
+        spot: { kind: "tree", x: x + tree.x, z: z + tree.z, rotY: 0, side: -1 },
+        design,
+        size,
+        rotY: random() * Math.PI * 2,
+        radius: design.radius * size,
+        baseY: LOT_GROUND,
+        fallY: LOT_GROUND,
+      });
+    }
+  }
+  return placed;
+}
+
+/** Grass tint by kind of lawn: park grass is lush, garden lawns a little lighter, verges a little drier. */
+export const GRASS_TINT = { park: 0x6a9a48, lawn: 0x7fa257, verge: 0x8aa35e } as const;
+/** Gravel colour of park paths. */
+const PATH_COLOUR = 0xc9bea3;
+const GRASS: Facade = { surface: "grass", cellWidth: GRASS_TILE, floorHeight: GRASS_TILE };
+
+/** Lawn over the whole lot (with crossing gravel paths in a park), and a grass verge along each sidewalk. */
+function buildGreen(b: GeometryBuilder, park: boolean): void {
+  b.box(0, 0, 0, LOT_HALF * 2, LOT_GROUND, LOT_HALF * 2, park ? GRASS_TINT.park : GRASS_TINT.lawn, GRASS);
+  if (park) {
+    const pathWidth = PARK_PATH_HALF * 2;
+    const half = (LOT_HALF - PARK_PATH_HALF) / 2;
+    b.box(0, LOT_GROUND, 0, pathWidth, 0.02, LOT_HALF * 2, PATH_COLOUR);
+    // The cross path in two halves, so the two paths never overlap (no depth fighting).
+    for (const side of [-1, 1]) {
+      b.box(side * (PARK_PATH_HALF + half), LOT_GROUND, 0, half * 2, 0.02, pathWidth, PATH_COLOUR);
+    }
+  }
+  const middle = LOT_HALF + (VERGE_INNER + VERGE_OUTER) / 2;
+  const across = VERGE_OUTER - VERGE_INNER;
+  for (const side of [-1, 1]) {
+    b.box(side * middle, CURB_HEIGHT, 0, across, VERGE_HEIGHT, VERGE_END * 2, GRASS_TINT.verge, GRASS);
+    b.box(0, CURB_HEIGHT, side * middle, VERGE_END * 2, VERGE_HEIGHT, across, GRASS_TINT.verge, GRASS);
+  }
 }
 
 /** Ground colour inside a block, by district. */
@@ -123,7 +203,8 @@ export function snapToBlock(v: number): number {
 export function buildBlockGeometry(plan: BlockPlan, furniture: readonly PlacedFurniture[] = []): GeometryBuilder {
   const b = new GeometryBuilder();
   b.place(0, 0, 0, 0);
-  b.box(0, 0, 0, LOT_HALF * 2, LOT_GROUND, LOT_HALF * 2, ZONE_GROUND[plan.zone]);
+  if (isGreen(plan.zone, plan.park)) buildGreen(b, plan.park);
+  else b.box(0, 0, 0, LOT_HALF * 2, LOT_GROUND, LOT_HALF * 2, ZONE_GROUND[plan.zone]);
   for (const lot of plan.lots) {
     b.place(lot.x, LOT_GROUND, lot.z, lot.rotY);
     b.shade = lot.shade;
@@ -135,7 +216,7 @@ export function buildBlockGeometry(plan: BlockPlan, furniture: readonly PlacedFu
     // A little colour difference between neighbours, so a row of one kind does not look copied.
     b.shade = 0.9 + ((Math.abs(item.spot.x * 7 + item.spot.z * 13) % 10) / 10) * 0.2;
     const start = b.mark();
-    item.design.build(b, { x: item.spot.x - x, y: CURB_HEIGHT, z: item.spot.z - z, rotY: item.rotY, size: item.size });
+    item.design.build(b, { x: item.spot.x - x, y: item.baseY, z: item.spot.z - z, rotY: item.rotY, size: item.size });
     b.furnitureRanges.push(b.rangesSince(start));
   }
   b.collide = true;
@@ -158,6 +239,9 @@ interface StandingItem {
   readonly baseZ: number;
   /** Trunk or post radius, in metres. */
   readonly radius: number;
+  /** Height of its foot, and of the ground it falls onto. */
+  readonly baseY: number;
+  readonly fallY: number;
   fallen: boolean;
 }
 
@@ -223,6 +307,7 @@ export class CityWorld {
       glass: new THREE.MeshLambertMaterial({ vertexColors: true, map: facadeTexture("glass") }),
       leaf: new THREE.MeshLambertMaterial({ vertexColors: true, map: facadeTexture("leaf") }),
       bark: new THREE.MeshLambertMaterial({ vertexColors: true, map: facadeTexture("bark") }),
+      grass: new THREE.MeshLambertMaterial({ vertexColors: true, map: facadeTexture("grass") }),
       // Lamp bulbs: a faint glow by day, bright at night.
       glow: new THREE.MeshLambertMaterial({ vertexColors: true, emissive: 0xffe8b0, emissiveIntensity: DAY.glow }),
     };
@@ -252,6 +337,11 @@ export class CityWorld {
     this.sun.intensity = look.sun;
     this.skyLight.intensity = look.sky_light;
     (this.materials.glow as THREE.MeshLambertMaterial).emissiveIntensity = look.glow;
+  }
+
+  /** What the ground is at (x, z) in this city: asphalt, sidewalk (paving) or grass. Cheap; see `groundAt`. */
+  groundAt(x: number, z: number): Ground {
+    return groundAt(this.seed, x, z);
   }
 
   /** Number of blocks of buildings currently built. */
@@ -343,8 +433,9 @@ export class CityWorld {
       // k × v with k = (kx, 0, kz): (0·z − kz·y, kz·x − kx·z, kx·y − 0·x)
       return [-kz * y + kx * dot, kz * x - kx * z, kx * y + kz * dot];
     };
-    // Rest the trunk on the asphalt rather than half sunk in it.
-    const lift = Math.max(0, item.radius + 0.02 - CURB_HEIGHT);
+    // Rest the trunk on the asphalt (or the lawn) rather than half sunk in it.
+    const lift = Math.max(0, item.radius + 0.02 - (item.baseY - item.fallY));
+    const pivotY = item.baseY;
 
     for (const surface of SURFACES) {
       const [first, end] = item.ranges[surface];
@@ -356,9 +447,9 @@ export class CityWorld {
       const p = position.array as Float32Array;
       const n = normal.array as Float32Array;
       for (let i = first * 3; i < end * 3; i += 3) {
-        const [px, py, pz] = turn(p, i, item.baseX, CURB_HEIGHT, item.baseZ);
+        const [px, py, pz] = turn(p, i, item.baseX, pivotY, item.baseZ);
         p[i] = px + item.baseX;
-        p[i + 1] = py + CURB_HEIGHT + lift;
+        p[i + 1] = py + pivotY + lift;
         p[i + 2] = pz + item.baseZ;
         const [nx, ny, nz] = turn(n, i, 0, 0, 0);
         n[i] = nx;
@@ -459,7 +550,16 @@ export class CityWorld {
       colliders.push(collider);
       const ranges = builder.furnitureRanges[index];
       if (ranges) {
-        items.push({ collider, ranges, baseX: item.spot.x - x, baseZ: item.spot.z - z, radius: item.radius, fallen: false });
+        items.push({
+          collider,
+          ranges,
+          baseX: item.spot.x - x,
+          baseZ: item.spot.z - z,
+          radius: item.radius,
+          baseY: item.baseY,
+          fallY: item.fallY,
+          fallen: false,
+        });
       }
     });
     group.position.set(x, 0, z);

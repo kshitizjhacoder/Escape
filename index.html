@@ -73,6 +73,57 @@
       #health-box:has(#health[data-level="critical"]) #health-bar {
         background: #e74c3c;
       }
+      /* Fuel next to the health box: blue bar, amber below 15%. */
+      #fuel-box {
+        position: fixed;
+        top: 40px;
+        left: 184px;
+        width: 120px;
+        color: #e8edf2;
+        background: rgba(0, 0, 0, 0.5);
+        padding: 4px 8px 6px;
+        border-radius: 4px;
+        font-size: 13px;
+        pointer-events: none;
+      }
+      #fuel-track {
+        margin-top: 4px;
+        height: 6px;
+        border-radius: 3px;
+        background: rgba(255, 255, 255, 0.15);
+        overflow: hidden;
+      }
+      #fuel-bar {
+        height: 100%;
+        width: 100%;
+        background: #3498db;
+        transition: width 0.2s;
+      }
+      #fuel-box:has(#fuel[data-level="low"]) #fuel {
+        color: #f5b041;
+      }
+      #fuel-box:has(#fuel[data-level="low"]) #fuel-bar {
+        background: #f39c12;
+      }
+      /* Shown after Start while the engine is off. */
+      #engine-notice {
+        position: fixed;
+        top: 22%;
+        left: 50%;
+        transform: translateX(-50%);
+        color: #ffd27a;
+        background: rgba(0, 0, 0, 0.6);
+        border: 1px solid rgba(243, 156, 18, 0.6);
+        padding: 6px 14px;
+        border-radius: 6px;
+        font-size: 15px;
+        font-weight: 700;
+        letter-spacing: 0.08em;
+        pointer-events: none;
+      }
+      #engine-notice[hidden] {
+        display: none;
+      }
     </style>
   </head>
   <body>
@@ -83,6 +134,11 @@
       <div id="health" data-level="good">Health 100%</div>
       <div id="health-track"><div id="health-bar"></div></div>
     </div>
+    <div id="fuel-box">
+      <div id="fuel" data-level="good">Fuel 100%</div>
+      <div id="fuel-track"><div id="fuel-bar"></div></div>
+    </div>
+    <div id="engine-notice" hidden>ENGINE OFF · press I</div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

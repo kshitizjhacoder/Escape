@@ -74,6 +74,7 @@ const touch = new TouchControls(
     handbrake: byId<HTMLElement>("btn-handbrake"),
     horn: byId<HTMLElement>("btn-horn"),
     lights: byId<HTMLElement>("btn-lights"),
+    engine: byId<HTMLElement>("btn-engine"),
     signalLeft: byId<HTMLElement>("btn-signal-left"),
     signalRight: byId<HTMLElement>("btn-signal-right"),
   },

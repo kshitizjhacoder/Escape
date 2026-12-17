@@ -1,7 +1,14 @@
 /**
  * The car's sounds, all made with the browser's Web Audio (no sound files):
- * - engine: an old 1980s four-cylinder. In first gear (and reverse) the straight-cut gears
- *   whine; in the first two gears the engine growls; from third gear up it gets calmer.
+ * - engine: a 1980s twin-rotor rotary, synthesised from its exhaust pulses (see
+ *   src/audio/EngineSynth.ts): a lumpy "brap-brap" idle, a buzzy howl high up, a raspy
+ *   exhaust, induction roar, and subtle pops when the throttle is lifted at high revs.
+ *   It runs in an AudioWorklet; where that is not allowed (a page served over plain http on
+ *   the LAN) the same synthesiser runs in a ScriptProcessorNode; without either, a simple
+ *   oscillator engine stands in. In first gear (and reverse) the straight-cut gears whine;
+ *   in the first two gears the engine growls; from third gear up it gets calmer.
+ * - ignition: cranking is a starter whirr with the first uneven catches; switching off lets
+ *   the revs die away.
  * - tyres: a screech while the car slides (handbrake skid).
  * - indicator: the tick-tock of the flasher relay.
  * - damage: a crashed engine runs rough, quieter and slightly out of tune, and misfires.
@@ -13,6 +20,24 @@
  */
 
 import type { Obstacle } from "../physics/AccidentImpact";
+import {
+  IDLE_RPM,
+  REDLINE_RPM,
+  firingHz as rotaryFiringHz,
+  growlFor,
+  ignitionFrame,
+  intakeFor,
+  jitterFor,
+  misfireChance,
+  overrunPopChance,
+  pulseShape,
+  revFraction,
+  whineFor,
+  type Ignition,
+  type Jitter,
+  type PulseShape,
+} from "../audio/EngineModel";
+import { ENGINE_PROCESSOR, EngineSynth, type SynthControls } from "../audio/EngineSynth";
 
 let shared: AudioContext | null = null;
 
@@ -47,7 +72,7 @@ export interface EngineState {
 /** What the engine sounds like at a moment. Pure, so it can be tested without audio. */
 export interface EngineVoice {
   readonly rpm: number;
-  /** Firing frequency of a four-cylinder four-stroke: two firings per turn of the crank. */
+  /** Exhaust events per second of a twin-rotor rotary: two per turn of the eccentric shaft. */
   readonly firingHz: number;
   /** How rough and loud the growl is, 0 to 1. */
   readonly growl: number;
@@ -66,34 +91,36 @@ export interface EngineVoice {
   readonly detune: number;
   /** Average misfires per second: a sudden dip in loudness. Zero until the damage passes half. */
   readonly misfireRate: number;
+  /** Soft-clipping drive of the growl, 1 (clean) upwards. */
+  readonly drive: number;
+  /** Tone of the synthesised rotary: its final low-pass cut-off in hertz (brighter than cutoffHz). */
+  readonly toneHz: number;
+  /** Cycle-to-cycle unevenness of the exhaust pulses: big at idle, small high up. */
+  readonly jitter: Jitter;
+  /** Shape of each exhaust pulse: sharper, harder and raspier under load. */
+  readonly pulse: PulseShape;
+  /** Induction roar loudness, 0 to 1. */
+  readonly intake: number;
 }
-
-const IDLE_RPM = 850;
-
-/** Growl by gear: strong in first and second, calmer from third. */
-const GROWL_BY_GEAR: Record<string, number> = { N: 0.35, R: 0.8, "1": 1, "2": 0.85, "3": 0.5, "4": 0.38, "5": 0.3 };
-
-/** Straight-cut first and reverse gears whine; the others are helical and quiet. */
-const WHINE_BY_GEAR: Record<string, number> = { R: 1, "1": 1, "2": 0.15 };
 
 export function engineVoice(state: EngineState): EngineVoice {
   const throttle = Math.min(1, Math.max(0, state.throttle));
-  const rpm = Math.max(IDLE_RPM, Math.min(1, Math.max(0, state.rpmFraction)) * 8000);
-  const firingHz = (rpm / 60) * 2;
+  const rpm = Math.max(IDLE_RPM, Math.min(1, Math.max(0, state.rpmFraction)) * REDLINE_RPM);
   const calm = Number(state.gear) >= 3;
-  const growl = (GROWL_BY_GEAR[state.gear] ?? 0.5) * (0.55 + 0.45 * throttle);
+  const growl = growlFor(state.gear, throttle);
   // The whine rises with road speed in the gear (here: with revs) and is loudest on the throttle.
-  const whine = (WHINE_BY_GEAR[state.gear] ?? 0) * (0.35 + 0.65 * throttle) * Math.min(1, (rpm - IDLE_RPM) / 1500);
+  const whine = whineFor(state.gear, throttle, rpm);
   const whineHz = (rpm / 60) * 9;
   const cutoffHz = (380 + rpm * 0.22 + throttle * 700) * (calm ? 0.7 : 1);
+  const toneHz = (1100 + rpm * 0.6 + throttle * 1500) * (calm ? 0.8 : 1);
   // A damaged engine runs rough: deeper wobble, a little out of tune, quieter, and it misfires.
   const damage = Math.min(1, Math.max(0, state.damage ?? 0));
   const volume = (0.5 + 0.35 * throttle + 0.15 * growl) * (calm ? 0.75 : 1) * (1 - 0.25 * damage);
   return {
     rpm,
-    firingHz,
+    firingHz: rotaryFiringHz(rpm),
     growl,
-    whine: Math.max(0, whine),
+    whine,
     whineHz,
     cutoffHz,
     volume: Math.min(1, volume),
@@ -101,6 +128,11 @@ export function engineVoice(state: EngineState): EngineVoice {
     burbleDepth: 0.25 * growl + 0.5 * damage,
     detune: 0.012 + 0.03 * damage,
     misfireRate: damage > 0.5 ? (damage - 0.5) * 6 : 0,
+    drive: 1 + growl * 2.5,
+    toneHz,
+    jitter: jitterFor(rpm, damage),
+    pulse: pulseShape(throttle, rpm),
+    intake: intakeFor(throttle, rpm),
   };
 }
 
@@ -355,35 +387,126 @@ export interface CarSoundInput extends EngineState {
   readonly running: boolean;
   /** Sideways slide speed in m/s. */
   readonly slide: number;
+  /**
+   * The ignition. Missing means "running" (the engine just runs). "cranking" plays the
+   * starter and the first catches; switching to "off" lets the revs die away over 0.6 s.
+   */
+  readonly ignition?: Ignition;
 }
 
 /** Master loudness of the engine and tyres, so the horn still stands out. */
 const ENGINE_LEVEL = 0.16;
+/** Extra loudness for the synthesised rotary, matched by ear-level RMS to the oscillator engine. */
+const SYNTH_TRIM = 1.8;
 const SCREECH_LEVEL = 0.09;
 /** Loudness of crash sounds: a crash should be the loudest thing in the game. */
 const CRASH_LEVEL = 0.5;
+/** Throttle at or below this counts as lifted (for overrun pops). */
+const LIFTED = 0.12;
+
+/** The engine itself: the rotary synthesiser (worklet or script processor) or the oscillator stand-in. */
+type EngineSource =
+  | { readonly kind: "synth"; readonly node: AudioNode; readonly send: (controls: Partial<SynthControls>) => void }
+  | {
+      readonly kind: "oscillators";
+      readonly oscillators: OscillatorNode[];
+      readonly sub: OscillatorNode;
+      readonly burble: OscillatorNode;
+      readonly burbleDepth: GainNode;
+      readonly drive: GainNode;
+      readonly shaper: WaveShaperNode;
+    };
+
+interface Graph {
+  readonly context: AudioContext;
+  readonly master: GainNode;
+  /** Tone: the engine's final low-pass. */
+  readonly filter: BiquadFilterNode;
+  readonly engine: GainNode;
+  readonly misfire: GainNode;
+  readonly whine: OscillatorNode;
+  readonly whineGain: GainNode;
+  readonly screech: GainNode;
+  /** Null while the engine source is still loading. */
+  source: EngineSource | null;
+}
+
+/** Load the rotary synthesiser as an AudioWorklet. Rejects where AudioWorklet is not allowed. */
+async function workletSource(context: AudioContext): Promise<EngineSource> {
+  if (!context.audioWorklet || typeof AudioWorkletNode === "undefined") throw new Error("no AudioWorklet");
+  const { default: url } = await import("../audio/engineWorklet.ts?worker&url");
+  await context.audioWorklet.addModule(url);
+  const node = new AudioWorkletNode(context, ENGINE_PROCESSOR, {
+    numberOfInputs: 0,
+    numberOfOutputs: 1,
+    outputChannelCount: [1],
+  });
+  return { kind: "synth", node, send: (controls) => node.port.postMessage(controls) };
+}
+
+/** The same synthesiser on the main thread, for pages where AudioWorklet is not allowed. */
+function scriptSource(context: AudioContext): EngineSource {
+  if (typeof context.createScriptProcessor !== "function") throw new Error("no ScriptProcessorNode");
+  const synth = new EngineSynth(context.sampleRate, (Math.random() * 4294967295) >>> 0);
+  let first = true;
+  const node = context.createScriptProcessor(2048, 1, 1);
+  node.onaudioprocess = (event) => synth.render(event.outputBuffer.getChannelData(0));
+  return {
+    kind: "synth",
+    node,
+    send: (controls) => {
+      synth.set(controls);
+      if (first) {
+        synth.snap();
+        first = false;
+      }
+    },
+  };
+}
+
+/** The plain oscillator engine: two sawtooths and a square through soft clipping. */
+function oscillatorSource(context: AudioContext): EngineSource {
+  const drive = context.createGain();
+  const oscillators = [0, 1].map(() => {
+    const osc = context.createOscillator();
+    osc.type = "sawtooth";
+    osc.connect(drive);
+    return osc;
+  });
+  const sub = context.createOscillator();
+  sub.type = "square";
+  const subGain = context.createGain();
+  subGain.gain.value = 0.6;
+  sub.connect(subGain);
+  subGain.connect(drive);
+  const shaper = context.createWaveShaper();
+  shaper.curve = growlCurve(2) as Float32Array<ArrayBuffer>;
+  shaper.oversample = "2x";
+  drive.connect(shaper);
+  // Burble: a slow wobble added to the engine's loudness (connected in attach()).
+  const burble = context.createOscillator();
+  const burbleDepth = context.createGain();
+  burble.connect(burbleDepth);
+  for (const source of [...oscillators, sub, burble]) source.start();
+  return { kind: "oscillators", oscillators, sub, burble, burbleDepth, drive, shaper };
+}
 
 export class CarAudio {
-  private graph: {
-    context: AudioContext;
-    master: GainNode;
-    oscillators: OscillatorNode[];
-    sub: OscillatorNode;
-    burble: OscillatorNode;
-    drive: GainNode;
-    shaper: WaveShaperNode;
-    filter: BiquadFilterNode;
-    engine: GainNode;
-    burbleDepth: GainNode;
-    whine: OscillatorNode;
-    whineGain: GainNode;
-    screech: GainNode;
-    misfire: GainNode;
-  } | null = null;
+  private graph: Graph | null = null;
   private lastGrowl = -1;
   private lastTime = -1;
   /** Crash sounds go straight to the speakers, not through the engine's master (silent when paused). */
   private crashBus: GainNode | null = null;
+  /** The ignition as last seen, and when it changed (audio-clock seconds). */
+  private ignition: Ignition | null = null;
+  private ignitionAt = 0;
+  /** The engine speed while it was last running or cranking: where the shutdown starts from. */
+  private engineRpm = 0;
+  private offFromRpm = 0;
+  /** How long the throttle has been lifted, for overrun pops. */
+  private liftedFor = 0;
+  /** A slow random wobble on the gearbox whine's pitch, so it is not a pure test tone. */
+  private whineWobble = 0;
 
   /** Follow the car. Call once per frame. Builds the sound the first time Web Audio is allowed. */
   update(input: CarSoundInput): void {
@@ -391,36 +514,58 @@ export class CarAudio {
     if (!g) return;
     const t = g.context.currentTime;
     const smooth = 0.05;
+    const dt = this.lastTime < 0 ? 0 : Math.min(0.1, Math.max(0, t - this.lastTime));
+    this.lastTime = t;
     const v = engineVoice(input);
+    const throttle = Math.min(1, Math.max(0, input.throttle));
+
+    // Ignition: starting, running, or dying away.
+    const ignition = input.ignition ?? "running";
+    if (ignition !== this.ignition) {
+      if (ignition === "off") this.offFromRpm = this.ignition === null ? 0 : this.engineRpm;
+      this.ignition = ignition;
+      this.ignitionAt = t;
+    }
+    const frame = ignitionFrame(ignition, t - this.ignitionAt, v.rpm, this.offFromRpm);
+    if (ignition !== "off") this.engineRpm = frame.rpm;
+    const on = ignition === "running";
+    this.liftedFor = throttle <= LIFTED ? this.liftedFor + dt : 0;
 
     g.master.gain.setTargetAtTime(input.running ? 1 : 0, t, 0.08);
-    for (const [i, osc] of g.oscillators.entries()) {
-      // Two slightly different pitches beat against each other: the rough idle of an old engine.
-      // A damaged engine drifts further out of tune.
-      osc.frequency.setTargetAtTime(v.firingHz * (i === 0 ? 1 : 1 + v.detune), t, smooth);
+    const source = g.source;
+    if (source?.kind === "synth") {
+      const load = on ? throttle : 0;
+      const pulse = pulseShape(load, frame.rpm);
+      const jitter = jitterFor(frame.rpm, v.roughness);
+      source.send({
+        rpm: frame.rpm,
+        load,
+        fire: frame.fire * (1 - misfireChance(v.misfireRate, frame.rpm)),
+        jitterAmp: jitter.amp,
+        jitterTime: jitter.time,
+        lope: jitter.lope,
+        wander: jitter.wander,
+        width: pulse.width,
+        strength: pulse.strength,
+        rasp: pulse.rasp,
+        drive: v.drive,
+        pop: on ? overrunPopChance(frame.rpm, throttle, this.liftedFor) : 0,
+        starter: frame.starter,
+        intake: on ? v.intake : intakeFor(0, frame.rpm) * 0.5,
+      });
+      g.filter.frequency.setTargetAtTime(v.toneHz, t, smooth);
+      g.engine.gain.setTargetAtTime(ENGINE_LEVEL * SYNTH_TRIM * v.volume * frame.level, t, smooth);
+    } else if (source?.kind === "oscillators") {
+      this.updateOscillators(g, source, v, frame.rpm, dt, t);
+      g.filter.frequency.setTargetAtTime(v.cutoffHz, t, smooth);
+      g.engine.gain.setTargetAtTime(ENGINE_LEVEL * v.volume * frame.level, t, smooth);
     }
-    g.sub.frequency.setTargetAtTime(v.firingHz / 2, t, smooth);
-    // Uneven firing: the loudness wobbles once per crank turn, deeper when damaged.
-    g.burble.frequency.setTargetAtTime(v.rpm / 60, t, smooth);
-    g.burbleDepth.gain.setTargetAtTime(v.burbleDepth, t, smooth);
-    // Misfire: now and then a badly damaged engine drops out for a moment.
-    const dt = this.lastTime < 0 ? 0 : Math.min(0.1, t - this.lastTime);
-    this.lastTime = t;
-    if (v.misfireRate > 0 && Math.random() < v.misfireRate * dt) {
-      g.misfire.gain.cancelScheduledValues(t);
-      g.misfire.gain.setValueAtTime(0.15, t);
-      g.misfire.gain.setTargetAtTime(1, t + 0.04, 0.03);
-    }
-    g.drive.gain.setTargetAtTime(1 + v.growl * 2.5, t, smooth);
-    // Rebuilding the clipping curve is costly; only do it when the growl changes noticeably.
-    if (Math.abs(v.growl - this.lastGrowl) > 0.08) {
-      g.shaper.curve = growlCurve(1 + v.growl * 4) as Float32Array<ArrayBuffer>;
-      this.lastGrowl = v.growl;
-    }
-    g.filter.frequency.setTargetAtTime(v.cutoffHz, t, smooth);
-    g.engine.gain.setTargetAtTime(ENGINE_LEVEL * v.volume, t, smooth);
-    g.whine.frequency.setTargetAtTime(v.whineHz, t, smooth);
-    g.whineGain.gain.setTargetAtTime(0.05 * v.whine, t, smooth);
+
+    // Gearbox whine, with a little drift in pitch so it sounds mechanical rather than electronic.
+    this.whineWobble += ((Math.random() * 2 - 1) * 0.006 - this.whineWobble) * Math.min(1, dt * 4);
+    const whineRpm = Math.max(0, frame.rpm);
+    g.whine.frequency.setTargetAtTime((whineRpm / 60) * 9 * (1 + this.whineWobble), t, smooth);
+    g.whineGain.gain.setTargetAtTime(0.05 * v.whine * frame.level * (on ? 1 : 0), t, smooth);
     g.screech.gain.setTargetAtTime(input.running ? SCREECH_LEVEL * screechFor(input.slide) : 0, t, 0.04);
   }
 
@@ -457,7 +602,42 @@ export class CarAudio {
     playCrash(context, this.crashBus, crashRecipe(what, strength));
   }
 
-  private build(): CarAudio["graph"] {
+  /** The oscillator stand-in follows the revs (including cranking and dying away). */
+  private updateOscillators(
+    g: Graph,
+    source: Extract<EngineSource, { kind: "oscillators" }>,
+    v: EngineVoice,
+    rpm: number,
+    dt: number,
+    t: number,
+  ): void {
+    const smooth = 0.05;
+    const hz = rotaryFiringHz(rpm);
+    for (const [i, osc] of source.oscillators.entries()) {
+      // Two slightly different pitches beat against each other: the rough idle of an old engine.
+      // A damaged engine drifts further out of tune.
+      osc.frequency.setTargetAtTime(hz * (i === 0 ? 1 : 1 + v.detune), t, smooth);
+    }
+    source.sub.frequency.setTargetAtTime(hz / 2, t, smooth);
+    // Uneven firing: the loudness wobbles once per shaft turn, deeper at idle and when damaged.
+    source.burble.frequency.setTargetAtTime(rpm / 60, t, smooth);
+    const idleLump = 0.15 * (1 - revFraction(rpm));
+    source.burbleDepth.gain.setTargetAtTime(v.burbleDepth + idleLump, t, smooth);
+    // Misfire: now and then a badly damaged engine drops out for a moment.
+    if (v.misfireRate > 0 && Math.random() < v.misfireRate * dt) {
+      g.misfire.gain.cancelScheduledValues(t);
+      g.misfire.gain.setValueAtTime(0.15, t);
+      g.misfire.gain.setTargetAtTime(1, t + 0.04, 0.03);
+    }
+    source.drive.gain.setTargetAtTime(v.drive, t, smooth);
+    // Rebuilding the clipping curve is costly; only do it when the growl changes noticeably.
+    if (Math.abs(v.growl - this.lastGrowl) > 0.08) {
+      source.shaper.curve = growlCurve(1 + v.growl * 4) as Float32Array<ArrayBuffer>;
+      this.lastGrowl = v.growl;
+    }
+  }
+
+  private build(): Graph | null {
     const context = audioContext();
     if (!context) return null;
 
@@ -465,45 +645,21 @@ export class CarAudio {
     master.gain.value = 0;
     master.connect(context.destination);
 
-    // Engine: two sawtooths at the firing frequency, a square an octave down for body,
-    // through a growl (soft clipping) and a low-pass filter for the muffled exhaust note.
-    const drive = context.createGain();
-    const oscillators = [0, 1].map(() => {
-      const osc = context.createOscillator();
-      osc.type = "sawtooth";
-      osc.connect(drive);
-      return osc;
-    });
-    const sub = context.createOscillator();
-    sub.type = "square";
-    const subGain = context.createGain();
-    subGain.gain.value = 0.6;
-    sub.connect(subGain);
-    subGain.connect(drive);
-
-    const shaper = context.createWaveShaper();
-    shaper.curve = growlCurve(2) as Float32Array<ArrayBuffer>;
-    shaper.oversample = "2x";
+    // Engine source -> tone low-pass -> level -> misfire dip -> master.
     const filter = context.createBiquadFilter();
     filter.type = "lowpass";
-    filter.Q.value = 1.4;
+    filter.Q.value = 0.7;
+    filter.frequency.value = 2000;
     const engine = context.createGain();
     engine.gain.value = 0;
-    drive.connect(shaper);
-    shaper.connect(filter);
     filter.connect(engine);
-    // Misfire: normally fully open, it dips for a moment when a damaged engine misfires.
+    // Misfire: normally fully open, it dips for a moment when a damaged engine misfires
+    // (the oscillator stand-in only; the synthesiser misfires by itself).
     const misfire = context.createGain();
     engine.connect(misfire);
     misfire.connect(master);
 
-    // Burble: a slow wobble added to the engine's loudness.
-    const burble = context.createOscillator();
-    const burbleDepth = context.createGain();
-    burble.connect(burbleDepth);
-    burbleDepth.connect(engine.gain);
-
-    // Gearbox whine: a pure tone that rises with the revs.
+    // Gearbox whine: a tone that rises with the revs.
     const whine = context.createOscillator();
     whine.type = "triangle";
     const whineGain = context.createGain();
@@ -528,23 +684,26 @@ export class CarAudio {
     band.connect(screech);
     screech.connect(master);
 
-    for (const source of [...oscillators, sub, burble, whine, noise]) source.start();
-    this.graph = {
-      context,
-      master,
-      oscillators,
-      sub,
-      burble,
-      drive,
-      shaper,
-      filter,
-      engine,
-      burbleDepth,
-      whine,
-      whineGain,
-      screech,
-      misfire,
+    for (const source of [whine, noise]) source.start();
+    const graph: Graph = { context, master, filter, engine, misfire, whine, whineGain, screech, source: null };
+    this.graph = graph;
+
+    // The engine itself loads in the background: worklet, else script processor, else oscillators.
+    const attach = (source: EngineSource): void => {
+      if (source.kind === "synth") {
+        source.node.connect(filter);
+      } else {
+        source.shaper.connect(filter);
+        source.burbleDepth.connect(engine.gain);
+        filter.Q.value = 1.4;
+      }
+      graph.source = source;
     };
-    return this.graph;
+    workletSource(context)
+      .catch(() => scriptSource(context))
+      .catch(() => oscillatorSource(context))
+      .then(attach)
+      .catch(() => undefined);
+    return graph;
   }
 }

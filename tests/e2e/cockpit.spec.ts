@@ -143,6 +143,9 @@ test.describe("cockpit camera", () => {
   });
 
   test("screenshot on a wide 1917×888 window, after driving 6 s down the endless road", async ({ page }, testInfo) => {
+    // The poll below may take up to 40 s (the engine cranks before the car moves, and a wide
+    // window renders slowly in software), so allow more than the default 30 s per test.
+    test.setTimeout(90_000);
     await page.setViewportSize({ width: 1917, height: 888 });
     const problems = await openGame(page);
     await page.keyboard.down("KeyW");

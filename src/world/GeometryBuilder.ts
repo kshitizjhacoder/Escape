@@ -9,9 +9,10 @@ import { type Collider, SOLID_BOTTOM_MAX, SOLID_MIN_HEIGHT } from "../physics/Co
  * - `leaf`: foliage (tree crowns, palm fronds).
  * - `bark`: bark and painted metal (tree trunks, lamp posts).
  * - `glow`: lamp bulbs, which light up at night.
+ * - `grass`: lawns, park grass and grass verges (only in residential blocks and parks).
  */
-export type Surface = "plain" | "punched" | "glass" | "leaf" | "bark" | "glow";
-export const SURFACES: readonly Surface[] = ["plain", "punched", "glass", "leaf", "bark", "glow"];
+export type Surface = "plain" | "punched" | "glass" | "leaf" | "bark" | "glow" | "grass";
+export const SURFACES: readonly Surface[] = ["plain", "punched", "glass", "leaf", "bark", "glow", "grass"];
 
 /**
  * A repeating texture on a part: one texture tile per `cellWidth` × `floorHeight` metres.
@@ -73,6 +74,7 @@ export class GeometryBuilder {
     leaf: emptyBuffers(),
     bark: emptyBuffers(),
     glow: emptyBuffers(),
+    grass: emptyBuffers(),
   };
   private ox = 0;
   private oy = 0;

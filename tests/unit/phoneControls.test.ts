@@ -18,7 +18,7 @@ import {
 import { NEUTRAL_INPUT } from "../../src/vehicle/VehiclePhysics";
 
 const input = (fields: Record<string, unknown>): string =>
-  JSON.stringify({ type: "input", seq: 1, steering: 0, throttle: 0, brake: 0, handbrake: false, horn: false, lights: false, indicator: "off", ...fields });
+  JSON.stringify({ type: "input", seq: 1, steering: 0, throttle: 0, brake: 0, handbrake: false, horn: false, lights: false, engine: false, indicator: "off", ...fields });
 
 describe("phone input messages (server side)", () => {
   it("accepts a complete input message", () => {
@@ -31,6 +31,7 @@ describe("phone input messages (server side)", () => {
       handbrake: false,
       horn: false,
       lights: false,
+      engine: false,
       indicator: "off",
     });
   });
@@ -54,7 +55,7 @@ describe("phone input messages (server side)", () => {
       input({ seq: -1 }),
       input({ seq: 1.5 }),
       input({ seq: "1" }),
-      '{"type":"input","seq":1,"steering":1e999,"throttle":0,"brake":0,"handbrake":false,"horn":false,"lights":false,"indicator":"off"}',
+      '{"type":"input","seq":1,"steering":1e999,"throttle":0,"brake":0,"handbrake":false,"horn":false,"lights":false,"engine":false,"indicator":"off"}',
     ]) {
       expect(parseControllerMessage(raw), raw).toBeNull();
     }
@@ -85,21 +86,21 @@ describe("rate limiter", () => {
 describe("phone input in the game", () => {
   it("uses the phone's latest controls while they are fresh", () => {
     const phone = new PhoneInput();
-    phone.set({ steering: 0.4, throttle: 1, brake: 0, handbrake: true, horn: false, lights: false, indicator: "off" }, 1000);
+    phone.set({ steering: 0.4, throttle: 1, brake: 0, handbrake: true, horn: false, lights: false, engine: false, indicator: "off" }, 1000);
     expect(phone.read(1500)).toEqual({ steer: 0.4, throttle: 1, brake: 0, handbrake: true });
     expect(phone.isFresh(1000 + INPUT.neutralTimeoutMs)).toBe(true);
   });
 
   it("goes neutral 1.5 s after the last message, so a dropped phone never holds the throttle", () => {
     const phone = new PhoneInput();
-    phone.set({ steering: 1, throttle: 1, brake: 0, handbrake: false, horn: false, lights: false, indicator: "off" }, 1000);
+    phone.set({ steering: 1, throttle: 1, brake: 0, handbrake: false, horn: false, lights: false, engine: false, indicator: "off" }, 1000);
     expect(phone.read(1000 + INPUT.neutralTimeoutMs + 1)).toEqual(NEUTRAL_INPUT);
     expect(phone.isFresh(1000 + INPUT.neutralTimeoutMs + 1)).toBe(false);
   });
 
   it("goes neutral at once when cleared (phone disconnected)", () => {
     const phone = new PhoneInput();
-    phone.set({ steering: 1, throttle: 1, brake: 0, handbrake: false, horn: false, lights: false, indicator: "off" }, 1000);
+    phone.set({ steering: 1, throttle: 1, brake: 0, handbrake: false, horn: false, lights: false, engine: false, indicator: "off" }, 1000);
     phone.clear();
     expect(phone.read(1001)).toEqual(NEUTRAL_INPUT);
   });
@@ -117,11 +118,11 @@ describe("phone input in the game", () => {
   });
 
   it("parses input messages for the game page and leaves the link state alone", () => {
-    const message = parseServerToHost('{"type":"input","seq":3,"steering":2,"throttle":1,"brake":0,"handbrake":false,"horn":false,"lights":false,"indicator":"off"}');
-    expect(message).toEqual({ type: "input", seq: 3, steering: 1, throttle: 1, brake: 0, handbrake: false, horn: false, lights: false, indicator: "off" });
-    expect(parseServerToHost('{"type":"input","seq":3,"steering":"x","throttle":1,"brake":0,"handbrake":false,"horn":false,"lights":false,"indicator":"off"}')).toBeNull();
+    const message = parseServerToHost('{"type":"input","seq":3,"steering":2,"throttle":1,"brake":0,"handbrake":false,"horn":false,"lights":false,"engine":false,"indicator":"off"}');
+    expect(message).toEqual({ type: "input", seq: 3, steering: 1, throttle: 1, brake: 0, handbrake: false, horn: false, lights: false, engine: false, indicator: "off" });
+    expect(parseServerToHost('{"type":"input","seq":3,"steering":"x","throttle":1,"brake":0,"handbrake":false,"horn":false,"lights":false,"engine":false,"indicator":"off"}')).toBeNull();
     // The sequence number is needed to keep the two input paths in order.
-    expect(parseServerToHost('{"type":"input","steering":0,"throttle":1,"brake":0,"handbrake":false,"horn":false,"lights":false,"indicator":"off"}')).toBeNull();
+    expect(parseServerToHost('{"type":"input","steering":0,"throttle":1,"brake":0,"handbrake":false,"horn":false,"lights":false,"engine":false,"indicator":"off"}')).toBeNull();
     expect(nextState({ kind: "connected" }, message!, 0)).toEqual({ kind: "connected" });
   });
 });
@@ -219,12 +220,12 @@ describe("direct link (WebRTC) messages", () => {
       signal: { kind: "answer", sdp: "v=0" },
     });
     expect(parseHostMessage('{"type":"ping","t":-1}')).toBeNull();
-    expect(parseHostMessage('{"type":"input","seq":1,"steering":0,"throttle":0,"brake":0,"handbrake":false,"horn":false,"lights":false,"indicator":"off"}')).toBeNull();
+    expect(parseHostMessage('{"type":"input","seq":1,"steering":0,"throttle":0,"brake":0,"handbrake":false,"horn":false,"lights":false,"engine":false,"indicator":"off"}')).toBeNull();
   });
 
   it("accepts only driving input and ping answers from the phone's data channel", () => {
     expect(parsePhoneToGame('{"type":"pong","t":5}')).toEqual({ type: "pong", t: 5 });
-    expect(parsePhoneToGame('{"type":"input","seq":2,"steering":0.5,"throttle":3,"brake":0,"handbrake":true,"horn":false,"lights":false,"indicator":"off"}')).toEqual({
+    expect(parsePhoneToGame('{"type":"input","seq":2,"steering":0.5,"throttle":3,"brake":0,"handbrake":true,"horn":false,"lights":false,"engine":false,"indicator":"off"}')).toEqual({
       type: "input",
       seq: 2,
       steering: 0.5,
@@ -233,6 +234,7 @@ describe("direct link (WebRTC) messages", () => {
       handbrake: true,
       horn: false,
       lights: false,
+      engine: false,
       indicator: "off",
     });
     expect(parsePhoneToGame('{"type":"pair","code":"123456"}')).toBeNull();
@@ -288,8 +290,8 @@ describe("direct link (WebRTC) messages", () => {
 
 describe("horn and lights buttons", () => {
   it("requires the horn and lights fields in every input message", () => {
-    const full = { type: "input", seq: 1, steering: 0, throttle: 0, brake: 0, handbrake: false, horn: true, lights: false, indicator: "off" };
-    expect(parseControllerMessage(JSON.stringify(full))).toMatchObject({ horn: true, lights: false, indicator: "off" });
+    const full = { type: "input", seq: 1, steering: 0, throttle: 0, brake: 0, handbrake: false, horn: true, lights: false, engine: false, indicator: "off" };
+    expect(parseControllerMessage(JSON.stringify(full))).toMatchObject({ horn: true, lights: false, engine: false, indicator: "off" });
     const { horn: _horn, ...noHorn } = full;
     expect(parseControllerMessage(JSON.stringify(noHorn))).toBeNull();
     expect(parseControllerMessage(JSON.stringify({ ...full, lights: "on" }))).toBeNull();
@@ -297,9 +299,20 @@ describe("horn and lights buttons", () => {
 
   it("reads the phone's buttons, and lets go of them when the phone goes quiet", () => {
     const phone = new PhoneInput();
-    expect(phone.readButtons(0)).toEqual({ horn: false, lights: false, indicator: "off" });
+    expect(phone.readButtons(0)).toEqual({ horn: false, lights: false, engine: false, indicator: "off" });
     phone.set({ ...NEUTRAL_DRIVE, horn: true, lights: true }, 1000);
-    expect(phone.readButtons(1200)).toEqual({ horn: true, lights: true, indicator: "off" });
-    expect(phone.readButtons(1000 + INPUT.neutralTimeoutMs + 1)).toEqual({ horn: false, lights: false, indicator: "off" });
+    expect(phone.readButtons(1200)).toEqual({ horn: true, lights: true, engine: false, indicator: "off" });
+    expect(phone.readButtons(1000 + INPUT.neutralTimeoutMs + 1)).toEqual({ horn: false, lights: false, engine: false, indicator: "off" });
+  });
+
+  it("requires the engine button field, and passes it through", () => {
+    const full = { type: "input", seq: 1, steering: 0, throttle: 0, brake: 0, handbrake: false, horn: false, lights: false, engine: true, indicator: "off" };
+    expect(parseControllerMessage(JSON.stringify(full))).toMatchObject({ engine: true });
+    const { engine: _engine, ...noEngine } = full;
+    expect(parseControllerMessage(JSON.stringify(noEngine))).toBeNull();
+    expect(parseControllerMessage(JSON.stringify({ ...full, engine: 1 }))).toBeNull();
+    const phone = new PhoneInput();
+    phone.set({ ...NEUTRAL_DRIVE, engine: true }, 1000);
+    expect(phone.readButtons(1100).engine).toBe(true);
   });
 });

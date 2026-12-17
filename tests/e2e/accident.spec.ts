@@ -8,6 +8,9 @@ interface Snapshot {
   wrecked: boolean;
   crashes: number;
   hits: number;
+  ignition: string;
+  fuel: number;
+  ground: string;
 }
 
 async function snapshot(page: Page): Promise<Snapshot> {
@@ -88,6 +91,27 @@ test.describe("skids, turn signals and crashes", () => {
     await tap(page, "KeyR");
     await expect.poll(async () => (await snapshot(page)).health).toBe(100);
     await expect(page.locator("#health")).toHaveText("Health 100%");
+    expect(problems).toEqual([]);
+  });
+  test("the engine starts off; I cranks it, fuel burns while driving, and I switches it off", async ({ page }, testInfo) => {
+    const problems = await openGame(page);
+    const atStart = await snapshot(page);
+    expect(atStart.ignition).toBe("off");
+    expect(atStart.ground).toBe("asphalt");
+    await expect(page.locator("#engine-notice")).toBeVisible();
+    await tap(page, "KeyI");
+    await expect.poll(async () => (await snapshot(page)).ignition, { timeout: 20_000 }).toBe("running");
+    await expect(page.locator("#engine-notice")).toBeHidden();
+    const fuelBefore = (await snapshot(page)).fuel;
+    await page.keyboard.down("KeyW");
+    await expect.poll(async () => (await snapshot(page)).speed, { timeout: 30_000 }).toBeGreaterThan(8);
+    await page.keyboard.up("KeyW");
+    expect((await snapshot(page)).fuel).toBeLessThan(fuelBefore);
+    await shot(page, testInfo, "engine-running");
+    await tap(page, "KeyI");
+    await expect.poll(async () => (await snapshot(page)).ignition).toBe("off");
+    await expect(page.locator("#engine-notice")).toBeVisible();
+    await shot(page, testInfo, "engine-off");
     expect(problems).toEqual([]);
   });
 });

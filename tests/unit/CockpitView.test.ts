@@ -285,6 +285,22 @@ describe("mirrors", () => {
     expect(meshes).toBeGreaterThan(20);
   });
 
+  it("keeps the cockpit light: under 16k triangles and under 120 meshes", () => {
+    const { cockpit } = buildCockpit();
+    let meshes = 0;
+    let triangles = 0;
+    cockpit.group.traverse((object) => {
+      if (object instanceof THREE.Mesh) {
+        meshes += 1;
+        const geometry = object.geometry as THREE.BufferGeometry;
+        const count = geometry.index ? geometry.index.count : geometry.getAttribute("position").count;
+        triangles += count / 3;
+      }
+    });
+    expect(triangles).toBeLessThan(16_000);
+    expect(meshes).toBeLessThan(120);
+  });
+
   it("shows the rear camera image on the glass when a texture is given", () => {
     const mirrors = new RearViewMirrors();
     const cockpit = new Cockpit(mirrors.texture);
@@ -328,6 +344,8 @@ describe("gauges", () => {
       signalLeft: true,
       signalRight: false,
       damaged: true,
+      lowFuel: true,
+      engineOff: true,
     });
     cockpit.setInstruments(10, 0);
     expect(cockpit.readout).toMatchObject({
@@ -337,7 +355,46 @@ describe("gauges", () => {
       signalLeft: true,
       signalRight: false,
       damaged: true,
+      lowFuel: true,
+      engineOff: true,
     });
+  });
+
+  it("points the fuel needle at the fuel level, from E (0) to F (1)", () => {
+    const { cockpit } = buildCockpit();
+    const needle = part(cockpit, CockpitPart.fuelNeedle);
+    cockpit.setFuel(1);
+    expect(needle.rotation.z).toBeCloseTo(needleAngle(1), 6);
+    cockpit.setFuel(0.5);
+    expect(needle.rotation.z).toBeCloseTo(0, 6);
+    cockpit.setFuel(-0.2);
+    expect(needle.rotation.z).toBeCloseTo(needleAngle(0), 6);
+  });
+
+  it("rests the rev counter at zero with the engine off, flickers it low while cranking, and says so", () => {
+    const { cockpit } = buildCockpit();
+    const needle = part(cockpit, CockpitPart.tachNeedle);
+    cockpit.setEngine("off");
+    cockpit.setInstruments(0, 1);
+    expect(needle.rotation.z).toBeCloseTo(needleAngle(0), 6);
+    expect(cockpit.readout.message).toBe("ENGINE OFF");
+
+    cockpit.setEngine("cranking");
+    expect(cockpit.readout.message).toBe("STARTING");
+    const seen = new Set<number>();
+    for (let i = 0; i < 6; i += 1) {
+      cockpit.setInstruments(0, 0);
+      // Below about 1500 rpm on the 8000 rpm dial, and above zero.
+      expect(needle.rotation.z).toBeLessThan(needleAngle(0));
+      expect(needle.rotation.z).toBeGreaterThan(needleAngle(0.19));
+      seen.add(Number(needle.rotation.z.toFixed(4)));
+    }
+    expect(seen.size).toBeGreaterThan(2);
+
+    cockpit.setEngine("running");
+    expect(cockpit.readout.message).toBe("");
+    cockpit.setInstruments(0, 1);
+    expect(needle.rotation.z).toBeLessThan(needleAngle(0.2));
   });
 
   it("reads reverse speed on the speedometer too", () => {

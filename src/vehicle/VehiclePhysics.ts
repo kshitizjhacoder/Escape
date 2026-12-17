@@ -1,4 +1,6 @@
 import { GameConfig } from "../core/GameConfig";
+import type { Ground } from "../world/Ground";
+import { GROUND_GRIP } from "./GroundGrip";
 
 /**
  * Arcade vehicle model (bicycle model on the ground plane).
@@ -47,17 +49,24 @@ function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
 }
 
-/** Advance the vehicle by `dt` seconds. */
+/**
+ * Advance the vehicle by `dt` seconds on `ground` (asphalt if not given). Grass drags at the
+ * tyres, pulls and brakes less, and grips less (see `GROUND_GRIP`).
+ */
 export function stepVehicle(
   state: VehicleState,
   rawInput: VehicleInput,
   dt: number,
+  ground: Ground = "asphalt",
 ): VehicleState {
   if (!Number.isFinite(dt) || dt <= 0) {
     throw new RangeError("dt must be a positive, finite number");
   }
 
   const c = GameConfig.vehicle;
+  const g = GROUND_GRIP[ground];
+  const engineAccel = c.engineAccel * g.engine;
+  const brakeDecel = c.brakeDecel * g.brake;
   const input: VehicleInput = {
     throttle: clamp(rawInput.throttle, 0, 1),
     brake: clamp(rawInput.brake, 0, 1),
@@ -75,25 +84,25 @@ export function stepVehicle(
   if (input.throttle > 0) {
     if (v >= 0) {
       // Engine force fades to zero at top speed.
-      drive += input.throttle * c.engineAccel * Math.max(0, 1 - v / c.maxForwardSpeed);
+      drive += input.throttle * engineAccel * Math.max(0, 1 - v / c.maxForwardSpeed);
     } else {
       // Pressing accelerator while reversing brakes the car.
-      drive += input.throttle * c.brakeDecel;
+      drive += input.throttle * brakeDecel;
     }
   }
   if (input.brake > 0) {
     if (v > 0) {
-      drive -= input.brake * c.brakeDecel;
+      drive -= input.brake * brakeDecel;
     } else {
       // Braking at rest or while reversing drives the car backwards.
-      drive -= input.brake * c.engineAccel * Math.max(0, 1 - -v / c.maxReverseSpeed);
+      drive -= input.brake * engineAccel * Math.max(0, 1 - -v / c.maxReverseSpeed);
     }
   }
 
   // Resistance always opposes the direction of travel.
   let resist = 0;
   if (moving) {
-    resist -= direction * (c.rollingResistance + c.dragCoefficient * v * v);
+    resist -= direction * (c.rollingResistance + g.rolling + c.dragCoefficient * v * v);
     if (input.handbrake) {
       resist -= direction * c.handbrakeDecel;
     }
@@ -124,7 +133,7 @@ export function stepVehicle(
     yawRate *= c.handbrakeYawBoost;
   }
   if (v !== 0) {
-    const maxYawRate = (c.maxLateralAccel * gripScale) / Math.abs(v);
+    const maxYawRate = (c.maxLateralAccel * g.cornering * gripScale) / Math.abs(v);
     yawRate = clamp(yawRate, -maxYawRate, maxYawRate);
   }
   const turn = yawRate * dt;
@@ -138,7 +147,7 @@ export function stepVehicle(
   const slideBefore = state.slide ?? 0;
   let forward = next * Math.cos(turn) + slideBefore * Math.sin(turn);
   let slide = slideBefore * Math.cos(turn) - next * Math.sin(turn);
-  const grip = (input.handbrake ? c.lockedRearGrip : c.tyreGrip) * dt;
+  const grip = (input.handbrake ? c.lockedRearGrip : c.tyreGrip) * g.tyreGrip * dt;
   slide = Math.abs(slide) <= grip ? 0 : slide - Math.sign(slide) * grip;
   // Rotating speed into a slide must never speed the car up overall.
   if (Math.abs(forward) > Math.abs(next)) forward = next;

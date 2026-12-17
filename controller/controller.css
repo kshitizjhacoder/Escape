@@ -220,7 +220,7 @@ body.is-driving {
 
 .controls__aux-row {
   display: grid;
-  grid-template-columns: 0.8fr 1fr 1fr 0.8fr;
+  grid-template-columns: 0.7fr 1fr 1fr 1fr 0.7fr;
   gap: 8px;
 }
 
@@ -258,6 +258,13 @@ body.is-driving {
   background: #12324a;
   border: 2px solid #2e86de;
   color: #9fd3ff;
+}
+
+/* Engine start/stop: red, like a push-button starter. */
+.controls__aux--engine {
+  background: #3a1416;
+  border: 2px solid #e74c3c;
+  color: #ffb3aa;
 }
 
 .controls__aux--horn {

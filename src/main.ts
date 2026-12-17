@@ -7,7 +7,9 @@ import { SceneManager } from "./core/SceneManager";
 import { Cockpit, COCKPIT_LAYER } from "./vehicle/Cockpit";
 import { CarAudio, resumeAudio } from "./vehicle/CarAudio";
 import { tachFraction } from "./vehicle/CockpitMotion";
+import { FuelTank } from "./vehicle/FuelTank";
 import { Headlights } from "./vehicle/Headlights";
+import { Ignition } from "./vehicle/Ignition";
 import { Horn } from "./vehicle/Horn";
 import { TurnSignal } from "./vehicle/TurnSignal";
 import { CarHealth, DAMAGE_THRESHOLD } from "./physics/AccidentImpact";
@@ -19,6 +21,8 @@ import { PhoneLink } from "./net/PhoneLink";
 import { PairingScreen, type StartMode } from "./ui/PairingScreen";
 import { NEUTRAL_INPUT, stepVehicle } from "./vehicle/VehiclePhysics";
 import { CityWorld } from "./world/CityWorld";
+import { type Ground, kerbBump } from "./world/Ground";
+import { TyreSound } from "./audio/TyreSound";
 import { resolveCollisions } from "./physics/Collision";
 
 function start(): void {
@@ -44,6 +48,15 @@ function start(): void {
   const health = new CarHealth();
   const healthLabel = document.getElementById("health");
   const healthBar = document.getElementById("health-bar");
+  // The engine starts off: I (or the phone's ENGINE button) turns it on, and the first throttle
+  // press also starts it (see Ignition). Fuel burns while it runs; an empty tank stalls it.
+  const ignition = new Ignition();
+  const fuel = new FuelTank();
+  const fuelLabel = document.getElementById("fuel");
+  const fuelBar = document.getElementById("fuel-bar");
+  const engineNotice = document.getElementById("engine-notice");
+  const tyreSound = new TyreSound();
+  let ground: Ground = world.groundAt(vehicle.currentState.x, vehicle.currentState.z);
   const vehicleCamera = new VehicleCamera(view.camera);
   vehicleCamera.mountTo(vehicle.object);
   // The driver sees the world and the cockpit; the mirror camera sees only the world.
@@ -85,6 +98,8 @@ function start(): void {
   let lastDrive = NEUTRAL_INPUT;
   // The phone's lights button switches the headlights each time it goes down.
   let phoneLightsHeld = false;
+  // The phone's engine button switches the ignition each time it goes down.
+  let phoneEngineHeld = false;
   // The phone runs its own turn signal; the game follows it when it changes.
   let phoneIndicator = "off";
   let signalLampWasOn = false;
@@ -92,6 +107,9 @@ function start(): void {
   let touching = false;
   let crashes = 0;
   let shownHealth = -1;
+  let shownFuel = -1;
+  let shownFuelLow: boolean | null = null;
+  let shownEngineOff: boolean | null = null;
   let hits = 0;
   const cameraWorld = new THREE.Vector3();
   exposeDebugSnapshot(() => {
@@ -117,6 +135,9 @@ function start(): void {
       kmh: cockpit.readout.kmh,
       slide: vehicle.currentState.slide ?? 0,
       indicator: signal.state,
+      ignition: ignition.state,
+      fuel: fuel.fraction,
+      ground,
       health: health.health,
       wrecked: health.wrecked,
       crashes,
@@ -148,20 +169,38 @@ function start(): void {
     // While the linking screen shows, the game is frozen and keys are ignored.
     const reset = input.consumeResetRequest();
     if (started && reset) {
-      // R puts the car back on the road, repaired.
+      // R puts the car back on the road, repaired, refuelled, with the engine running.
       vehicle.reset();
       health.reset();
+      fuel.refill();
+      ignition.reset(now);
       touching = false;
     }
     const phoneFresh = phoneInput.isFresh(now);
     const wanted = started ? mergeInputs(input.readVehicleInput(), phoneInput.read(now)) : NEUTRAL_INPUT;
+    const buttons = phoneInput.readButtons(now);
+
+    // Ignition: I or the phone's ENGINE button (on its down edge) turns the key. The first throttle
+    // press with the engine off starts it too, so "Start, then hold W" still drives. A wrecked
+    // engine is dead until R; an empty tank stalls it.
+    const ignitionKey = input.consumeIgnitionToggle();
+    const phoneEnginePressed = buttons.engine && !phoneEngineHeld;
+    phoneEngineHeld = buttons.engine;
+    if (started && !health.wrecked) {
+      if (ignitionKey || phoneEnginePressed) ignition.toggle(now);
+      if (wanted.throttle > 0) ignition.throttlePressed(now);
+    }
+    if (health.wrecked) ignition.stall();
+    ignition.update(now, fuel.empty);
+
     // A wrecked car still steers and rolls, but the engine and brakes no longer work.
-    const drive = health.wrecked ? { ...wanted, throttle: 0, brake: 0 } : wanted;
+    // With the engine off (or still cranking) the throttle does nothing; brakes and steering work.
+    const powered = ignition.running ? wanted : { ...wanted, throttle: 0 };
+    const drive = health.wrecked ? { ...powered, throttle: 0, brake: 0 } : powered;
     lastDrive = drive;
 
     // Lights (L or the phone's LIGHTS button), night (N) and horn (H or the phone's HORN button).
     // Key presses are always read, so presses on the linking screen do nothing later.
-    const buttons = phoneInput.readButtons(now);
     const lightsKey = input.consumeLightsToggle();
     const nightKey = input.consumeNightToggle();
     const phoneLightsPressed = buttons.lights && !phoneLightsHeld;
@@ -205,7 +244,7 @@ function start(): void {
     // and knock down trees and posts that are hit hard enough.
     for (let i = 0; i < (started ? steps : 0); i += 1) {
       const before = vehicle.currentState;
-      const moved = stepVehicle(before, drive, GameConfig.physicsStep);
+      const moved = stepVehicle(before, drive, GameConfig.physicsStep, ground);
       const result = resolveCollisions(moved, world.collidersNear(moved.x, moved.z), touching);
       if (result.hit) hits += 1;
       if (result.hit && !touching && result.what && result.impact >= DAMAGE_THRESHOLD) {
@@ -218,7 +257,21 @@ function start(): void {
       }
       touching = result.hit;
       vehicle.setState(result.state);
+      // What the tyres are on (asphalt, paving, grass); a thump when crossing the kerb.
+      const nextGround = world.groundAt(result.state.x, result.state.z);
+      const bump = kerbBump(ground, nextGround, result.state.speed);
+      if (bump > 0) tyreSound.curbBump(bump);
+      ground = nextGround;
+      // Fuel burns with throttle and revs while the engine runs.
+      fuel.burn(
+        GameConfig.physicsStep,
+        tachFraction(result.state.speed, GameConfig.vehicle.maxForwardSpeed, drive.throttle),
+        drive.throttle,
+        ignition.running,
+      );
     }
+    // Running dry stalls the engine at once (not only at the next frame's update).
+    if (fuel.empty) ignition.update(now, true);
 
     // Per-frame visuals: steering wheel, gauges, look-around and sway.
     cockpit.setSteer(drive.steer);
@@ -229,19 +282,33 @@ function start(): void {
       signalLeft: signalLampOn && signal.state === "left",
       signalRight: signalLampOn && signal.state === "right",
       damaged: health.health < 30,
+      lowFuel: fuel.low,
+      engineOff: started && !ignition.running,
     });
+    cockpit.setFuel(fuel.fraction);
+    cockpit.setEngine(ignition.state);
     cockpit.setInstruments(vehicle.currentState.speed, drive.throttle);
     cockpit.setMapPosition(vehicle.currentState.x, vehicle.currentState.z, vehicle.currentState.heading, now);
 
-    // Engine and tyre sounds follow the car; a wrecked engine is dead.
+    // Engine and tyre sounds follow the car; the engine sounds only while it runs (never when
+    // wrecked: the ignition is stalled then).
     const speed = vehicle.currentState.speed;
     carAudio.update({
-      running: started && !health.wrecked,
+      // `running` = the game is live; the ignition drives cranking, running and the run-down.
+      running: started,
+      ignition: ignition.state,
       rpmFraction: tachFraction(speed, GameConfig.vehicle.maxForwardSpeed, drive.throttle),
       gear: cockpit.readout.gear,
       throttle: drive.throttle,
-      slide: vehicle.currentState.slide ?? 0,
+      // No tarmac screech on grass: TyreSound makes the grass slide sound there.
+      slide: ground === "grass" ? 0 : (vehicle.currentState.slide ?? 0),
       damage: health.wear,
+    });
+    tyreSound.update({
+      speed,
+      ground,
+      slide: vehicle.currentState.slide ?? 0,
+      running: started,
     });
 
     // Health on screen, updated only when it changes.
@@ -254,6 +321,26 @@ function start(): void {
       }
       if (healthBar) healthBar.style.width = `${roundedHealth}%`;
     }
+    // Fuel on screen (whole percent), amber when low; and the engine-off notice after Start.
+    const fuelPercent = Math.ceil(fuel.fraction * 100);
+    if (fuelPercent !== shownFuel || fuel.low !== shownFuelLow) {
+      shownFuel = fuelPercent;
+      shownFuelLow = fuel.low;
+      if (fuelLabel) {
+        fuelLabel.textContent = fuel.empty ? "Fuel empty · press R" : `Fuel ${fuelPercent}%`;
+        fuelLabel.dataset.level = fuel.low ? "low" : "good";
+      }
+      if (fuelBar) fuelBar.style.width = `${fuelPercent}%`;
+    }
+    const engineOff = started && !health.wrecked && ignition.state === "off";
+    if (engineOff !== shownEngineOff) {
+      shownEngineOff = engineOff;
+      if (engineNotice) {
+        engineNotice.hidden = !engineOff;
+        engineNotice.textContent = fuel.empty ? "OUT OF FUEL · press R" : "ENGINE OFF · press I";
+      }
+    }
+
     vehicleCamera.update(
       frameSeconds,
       vehicle.currentState,
