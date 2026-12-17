@@ -28,6 +28,9 @@ export default defineConfig({
   ],
   webServer: {
     command: "npm run dev",
+    // Serve on this computer only, so the tests do not depend on the Wi-Fi. The phone tests
+    // open the controller page from a second (emulated phone) browser on the same machine.
+    env: { ESCAPE_HOST: "127.0.0.1" },
     url: `http://127.0.0.1:${PORT}/`,
     reuseExistingServer: true,
     timeout: 60_000,

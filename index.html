@@ -27,11 +27,26 @@
         font-size: 14px;
         pointer-events: none;
       }
+      #input-chip {
+        position: fixed;
+        top: 8px;
+        right: 8px;
+        color: #e8edf2;
+        background: rgba(0, 0, 0, 0.5);
+        padding: 4px 10px;
+        border-radius: 999px;
+        font-size: 14px;
+        pointer-events: none;
+      }
+      #input-chip[data-source="phone"] {
+        background: rgba(39, 174, 96, 0.75);
+      }
     </style>
   </head>
   <body>
     <div id="game"></div>
     <div id="fps">FPS: --</div>
+    <div id="input-chip" data-source="keyboard">Keyboard</div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

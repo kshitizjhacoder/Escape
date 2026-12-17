@@ -1,0 +1,124 @@
+import type { DriveInput } from "../src/net/protocol";
+import { steerFromDrag, WHEEL_VISUAL_DEGREES } from "./controls";
+
+export interface ControlElements {
+  readonly steerPad: HTMLElement;
+  readonly wheel: HTMLElement | SVGElement;
+  readonly gas: HTMLElement;
+  readonly brake: HTMLElement;
+  readonly handbrake: HTMLElement;
+}
+
+type Pedal = "gas" | "brake" | "handbrake";
+
+/**
+ * Touch controls with real multi-touch: one thumb steers while the other works the pedals.
+ *
+ * - Steering: put a thumb anywhere on the wheel area and drag left or right. Letting go
+ *   returns the wheel to straight ahead.
+ * - Gas, brake and handbrake are held: pressed while a finger is on them.
+ *
+ * Every control lets go when its finger lifts or is cancelled, and everything lets go when
+ * the page is hidden or loses focus, so a control can never stay stuck on.
+ * Moves and lifts are watched on the whole window, so a thumb that slides off a control
+ * is still tracked until it lifts.
+ */
+export class TouchControls {
+  private steerPointer: { id: number; startX: number } | null = null;
+  private steering = 0;
+  private readonly pedalPointers = new Map<number, Pedal>();
+  private enabled = false;
+
+  constructor(
+    private readonly els: ControlElements,
+    private readonly onChange: (state: DriveInput) => void,
+  ) {
+    els.steerPad.addEventListener("pointerdown", this.onSteerDown);
+    for (const [pedal, el] of [
+      ["gas", els.gas],
+      ["brake", els.brake],
+      ["handbrake", els.handbrake],
+    ] as const) {
+      el.addEventListener("pointerdown", (event) => this.onPedalDown(event, pedal));
+    }
+    window.addEventListener("pointermove", this.onMove);
+    window.addEventListener("pointerup", this.onUp);
+    window.addEventListener("pointercancel", this.onUp);
+    window.addEventListener("blur", this.releaseAll);
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) this.releaseAll();
+    });
+    // Stop long-press menus and text selection on the controls.
+    for (const el of [els.steerPad, els.gas, els.brake, els.handbrake]) {
+      el.addEventListener("contextmenu", (event) => event.preventDefault());
+    }
+  }
+
+  get state(): DriveInput {
+    const pedals = new Set(this.pedalPointers.values());
+    return {
+      steering: this.steering,
+      throttle: pedals.has("gas") ? 1 : 0,
+      brake: pedals.has("brake") ? 1 : 0,
+      handbrake: pedals.has("handbrake"),
+    };
+  }
+
+  /** Controls only respond while paired with the game. Disabling lets go of everything. */
+  setEnabled(enabled: boolean): void {
+    this.enabled = enabled;
+    if (!enabled) this.releaseAll();
+  }
+
+  readonly releaseAll = (): void => {
+    this.steerPointer = null;
+    this.steering = 0;
+    this.pedalPointers.clear();
+    this.emit();
+  };
+
+  private readonly onSteerDown = (event: PointerEvent): void => {
+    if (!this.enabled || this.steerPointer !== null) return;
+    event.preventDefault();
+    this.steerPointer = { id: event.pointerId, startX: event.clientX };
+    this.emit();
+  };
+
+  private onPedalDown(event: PointerEvent, pedal: Pedal): void {
+    if (!this.enabled) return;
+    event.preventDefault();
+    this.pedalPointers.set(event.pointerId, pedal);
+    if (pedal === "handbrake" && "vibrate" in navigator) navigator.vibrate(25);
+    this.emit();
+  }
+
+  private readonly onMove = (event: PointerEvent): void => {
+    if (this.steerPointer === null || event.pointerId !== this.steerPointer.id) return;
+    const steering = steerFromDrag(event.clientX - this.steerPointer.startX, this.els.steerPad.clientWidth);
+    if (steering !== this.steering) {
+      this.steering = steering;
+      this.emit();
+    }
+  };
+
+  private readonly onUp = (event: PointerEvent): void => {
+    let changed = false;
+    if (this.steerPointer !== null && event.pointerId === this.steerPointer.id) {
+      this.steerPointer = null;
+      this.steering = 0;
+      changed = true;
+    }
+    if (this.pedalPointers.delete(event.pointerId)) changed = true;
+    if (changed) this.emit();
+  };
+
+  private emit(): void {
+    const s = this.state;
+    this.els.wheel.style.transform = `rotate(${s.steering * WHEEL_VISUAL_DEGREES}deg)`;
+    this.els.steerPad.classList.toggle("is-active", this.steerPointer !== null);
+    this.els.gas.classList.toggle("is-pressed", s.throttle > 0);
+    this.els.brake.classList.toggle("is-pressed", s.brake > 0);
+    this.els.handbrake.classList.toggle("is-pressed", s.handbrake);
+    this.onChange(s);
+  }
+}

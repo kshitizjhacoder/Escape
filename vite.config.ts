@@ -1,17 +1,39 @@
+import { networkInterfaces } from "node:os";
+import { resolve } from "node:path";
 import { defineConfig } from "vite";
+import { resolveLanAddress } from "./server/network";
+import { phoneLinkPlugin } from "./server/vitePhoneLink";
+
+// The game is served on this computer's Wi-Fi address (not on every network interface),
+// so a phone on the same Wi-Fi can open the controller page. ESCAPE_HOST=127.0.0.1 forces
+// this computer only (used by the automated browser tests).
+const lan = resolveLanAddress(process.env, networkInterfaces());
 
 // base "./" keeps asset paths relative, so the same build works
 // on GitHub Pages subpaths and from the local game server later.
 export default defineConfig({
   base: "./",
+  plugins: [phoneLinkPlugin(lan)],
   server: {
-    host: "127.0.0.1",
+    host: lan.address,
     port: 5173,
+    strictPort: true,
+  },
+  preview: {
+    host: lan.address,
+    port: 4173,
     strictPort: true,
   },
   build: {
     target: "es2022",
     sourcemap: true,
+    rollupOptions: {
+      // Two pages: the game (TV) and the phone controller.
+      input: {
+        main: resolve(__dirname, "index.html"),
+        controller: resolve(__dirname, "controller.html"),
+      },
+    },
   },
   test: {
     include: ["tests/unit/**/*.test.ts"],

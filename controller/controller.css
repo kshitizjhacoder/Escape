@@ -1,0 +1,265 @@
+/* Phone controller page: large touch targets, readable in one hand, dark to save battery. */
+
+html,
+body {
+  margin: 0;
+  min-height: 100%;
+  background: #0e141b;
+  color: #e9eef3;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.controller {
+  box-sizing: border-box;
+  min-height: 100vh;
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  padding: max(20px, env(safe-area-inset-top)) 20px max(20px, env(safe-area-inset-bottom));
+  max-width: 520px;
+  margin: 0 auto;
+}
+
+.controller__title {
+  margin: 0;
+  font-size: 26px;
+  letter-spacing: 0.16em;
+  font-weight: 800;
+}
+
+.controller__subtitle {
+  margin: 2px 0 0;
+  color: #8fa2b4;
+}
+
+.controller__status {
+  padding: 18px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.06);
+  font-size: 18px;
+  line-height: 1.45;
+}
+
+.controller[data-state="paired"] .controller__status {
+  background: rgba(46, 204, 113, 0.16);
+  color: #8ff0b5;
+  font-weight: 600;
+}
+
+.controller[data-state="refused"] .controller__status,
+.controller[data-state="host-left"] .controller__status,
+.controller[data-state="lost"] .controller__status {
+  background: rgba(231, 76, 60, 0.14);
+  color: #ffb3a8;
+}
+
+.controller__form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.controller__form[hidden],
+.controller__button[hidden] {
+  display: none;
+}
+
+.controller__label {
+  color: #cfd9e2;
+}
+
+.controller__input {
+  font: inherit;
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 40px;
+  letter-spacing: 0.3em;
+  text-align: center;
+  padding: 14px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: #0a0f14;
+  color: #fff;
+}
+
+.controller__button {
+  font: inherit;
+  font-size: 20px;
+  font-weight: 700;
+  min-height: 56px;
+  border-radius: 12px;
+  border: none;
+  background: #2e86de;
+  color: #fff;
+}
+
+.controller__button--secondary {
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+}
+
+/* Anything hidden stays hidden, even if a rule above gives it a display value. */
+[hidden] {
+  display: none !important;
+}
+
+/* ------------------------------------------------------------------ driving controls */
+
+body.is-driving {
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
+.controls {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  grid-template-rows: auto 1fr;
+  grid-template-areas:
+    "bar bar"
+    "steer pedals";
+  gap: 10px;
+  padding: max(8px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right))
+    max(10px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left));
+  box-sizing: border-box;
+  /* No scrolling, zooming or text selection while driving. */
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+/* Portrait: wheel on top, pedals below. Landscape (recommended): side by side. */
+@media (orientation: portrait) {
+  .controls {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto 1.1fr 1fr;
+    grid-template-areas:
+      "bar"
+      "steer"
+      "pedals";
+  }
+}
+
+.controls__bar {
+  grid-area: bar;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  color: #8ff0b5;
+}
+
+.controls__dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #2ecc71;
+  box-shadow: 0 0 8px #2ecc71;
+}
+
+.controls__link {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.controls__small {
+  font: inherit;
+  font-size: 13px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: rgba(255, 255, 255, 0.06);
+  color: #cfd9e2;
+}
+
+.controls__steer {
+  grid-area: steer;
+  position: relative;
+  display: grid;
+  place-items: center;
+  border-radius: 18px;
+  background: radial-gradient(circle at center, #18202a, #10161d);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  touch-action: none;
+}
+
+.controls__steer.is-active {
+  border-color: rgba(46, 134, 222, 0.6);
+}
+
+.controls__wheel {
+  width: min(78%, 78vh);
+  max-height: 85%;
+  aspect-ratio: 1;
+  transform-box: fill-box;
+  transform-origin: center;
+  pointer-events: none;
+}
+
+.controls__hint {
+  position: absolute;
+  bottom: 8px;
+  margin: 0;
+  font-size: 13px;
+  color: #6f8295;
+  pointer-events: none;
+}
+
+.controls__pedals {
+  grid-area: pedals;
+  display: grid;
+  grid-template-rows: auto 1fr;
+  gap: 10px;
+}
+
+.controls__pedal-row {
+  display: grid;
+  grid-template-columns: 1fr 1.25fr;
+  gap: 10px;
+}
+
+.controls__handbrake,
+.controls__pedal {
+  display: grid;
+  place-items: center;
+  border-radius: 16px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  touch-action: none;
+  transition: transform 0.05s, filter 0.05s;
+}
+
+.controls__handbrake {
+  min-height: 52px;
+  font-size: 15px;
+  background: #3a2f12;
+  border: 2px solid #b8860b;
+  color: #ffd36b;
+}
+
+.controls__pedal {
+  font-size: 20px;
+  color: #fff;
+}
+
+.controls__pedal--brake {
+  background: #5a1f1a;
+  border: 2px solid #c0392b;
+}
+
+.controls__pedal--gas {
+  background: #15452a;
+  border: 2px solid #27ae60;
+}
+
+.controls__handbrake.is-pressed,
+.controls__pedal.is-pressed {
+  transform: scale(0.97);
+  filter: brightness(1.6);
+}

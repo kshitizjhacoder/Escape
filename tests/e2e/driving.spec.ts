@@ -33,6 +33,8 @@ async function openGame(page: Page): Promise<string[]> {
   const problems = watchErrors(page);
   await page.goto("/");
   await expect(page.locator("#game canvas")).toHaveCount(1);
+  // Skip the phone linking screen.
+  await page.click("#start-keyboard");
   // Wait for the first frames so the loop is running.
   await expect.poll(async () => (await snapshot(page)).x).toBe(SPAWN_X);
   await page.waitForTimeout(300);

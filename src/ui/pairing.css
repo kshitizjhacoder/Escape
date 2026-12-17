@@ -1,0 +1,195 @@
+/* Phone linking screen, shown over the paused game. Sized to read from a sofa on a TV. */
+
+.pairing {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2vh 2vw;
+  background: radial-gradient(ellipse at center, rgba(10, 16, 24, 0.72), rgba(6, 9, 13, 0.92));
+  backdrop-filter: blur(3px);
+  color: #e9eef3;
+  z-index: 10;
+  transition: opacity 0.25s ease;
+}
+
+/* Parts with a display rule below would otherwise ignore the hidden attribute. */
+.pairing [hidden] {
+  display: none !important;
+}
+
+.pairing--hidden {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.pairing__panel {
+  width: min(960px, 100%);
+  max-height: 100%;
+  overflow: auto;
+  padding: clamp(16px, 3vh, 36px) clamp(18px, 3vw, 44px);
+  border-radius: 18px;
+  background: rgba(17, 24, 32, 0.9);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.45);
+}
+
+.pairing__title {
+  margin: 0;
+  font-size: clamp(26px, 4.2vh, 44px);
+  letter-spacing: 0.18em;
+  font-weight: 800;
+}
+
+.pairing__tagline {
+  margin: 4px 0 clamp(12px, 2.5vh, 26px);
+  color: #9fb0c0;
+  font-size: clamp(14px, 2vh, 19px);
+}
+
+.pairing__notice {
+  margin: 0 0 clamp(12px, 2vh, 20px);
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: rgba(241, 196, 15, 0.14);
+  color: #ffe08a;
+  font-size: clamp(15px, 2.2vh, 20px);
+  font-weight: 600;
+}
+
+.pairing__body {
+  display: flex;
+  gap: clamp(16px, 3vw, 40px);
+  align-items: center;
+}
+
+.pairing__qr {
+  flex: 0 0 auto;
+  width: clamp(160px, 30vh, 280px);
+  aspect-ratio: 1;
+  padding: 10px;
+  border-radius: 12px;
+  background: #fff;
+  display: grid;
+  place-items: center;
+  color: #0b0f14;
+  font-size: 14px;
+  text-align: center;
+}
+
+.pairing__qr svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.pairing__info {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.pairing__steps {
+  margin: 0 0 clamp(10px, 2vh, 20px);
+  padding-left: 1.3em;
+  font-size: clamp(14px, 2.1vh, 19px);
+  line-height: 1.55;
+  color: #cfd9e2;
+}
+
+.pairing__address {
+  font-family: ui-monospace, Consolas, monospace;
+  color: #ffd166;
+  word-break: break-all;
+}
+
+.pairing__code {
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: clamp(40px, 8vh, 76px);
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: #fff;
+  line-height: 1.1;
+}
+
+.pairing__expiry {
+  margin-top: 4px;
+  color: #8fa2b4;
+  font-size: clamp(13px, 1.8vh, 16px);
+}
+
+.pairing__status {
+  margin: clamp(14px, 2.5vh, 24px) 0 clamp(10px, 2vh, 18px);
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.05);
+  font-size: clamp(15px, 2.2vh, 20px);
+}
+
+.pairing[data-state="connected"] .pairing__status {
+  background: rgba(46, 204, 113, 0.16);
+  color: #8ff0b5;
+  font-weight: 600;
+}
+
+.pairing[data-state="unavailable"] .pairing__status,
+.pairing[data-state="locked"] .pairing__status {
+  background: rgba(231, 76, 60, 0.14);
+  color: #ffb3a8;
+}
+
+.pairing__actions {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.pairing__button {
+  font: inherit;
+  font-size: clamp(15px, 2.2vh, 19px);
+  font-weight: 600;
+  padding: 12px 22px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.06);
+  color: #e9eef3;
+  cursor: pointer;
+}
+
+.pairing__button:hover:not(:disabled),
+.pairing__button:focus-visible {
+  background: rgba(255, 255, 255, 0.14);
+  outline: none;
+}
+
+.pairing__button--primary {
+  background: #2e86de;
+  border-color: #2e86de;
+}
+
+.pairing__button--primary:hover:not(:disabled),
+.pairing__button--primary:focus-visible {
+  background: #1f6fc0;
+}
+
+.pairing__button:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.pairing__keys {
+  margin: clamp(12px, 2vh, 20px) 0 0;
+  color: #7f91a3;
+  font-size: clamp(12px, 1.7vh, 15px);
+}
+
+/* Narrow or portrait screens: QR above the steps. */
+@media (max-aspect-ratio: 1/1) {
+  .pairing__body {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .pairing__qr {
+    align-self: center;
+  }
+}

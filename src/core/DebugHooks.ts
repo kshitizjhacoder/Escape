@@ -16,6 +16,13 @@ export interface DebugSnapshot {
   readonly lookYaw: number;
   /** How many times the mirror view has been drawn. Grows while the game runs. */
   readonly mirrorFrames: number;
+  /** True once the player has started (the linking screen is hidden). */
+  readonly started: boolean;
+  /** True while recent phone controls are arriving. */
+  readonly phoneFresh: boolean;
+  /** The steering and throttle the car received last frame (keyboard and phone combined). */
+  readonly driveSteer: number;
+  readonly driveThrottle: number;
 }
 
 declare global {
