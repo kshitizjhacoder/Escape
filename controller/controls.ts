@@ -34,6 +34,11 @@ function same(a: DriveInput, b: DriveInput): boolean {
  * Each message carries a sequence number that goes up by one.
  */
 export class InputSender {
+  /**
+   * Send on every tick, not only on change. Used on the WebRTC data channel, which drops lost
+   * messages instead of resending them: a lost "pedal released" is then fixed 33 ms later.
+   */
+  everyTick = false;
   private state: DriveInput = NEUTRAL_DRIVE;
   private sentState: DriveInput | null = null;
   private lastSentAt = Number.NEGATIVE_INFINITY;
@@ -56,7 +61,7 @@ export class InputSender {
   tick(): boolean {
     const now = this.now();
     const changed = this.sentState === null || !same(this.state, this.sentState);
-    if (!changed && now - this.lastSentAt < INPUT.heartbeatMs) {
+    if (!changed && !this.everyTick && now - this.lastSentAt < INPUT.heartbeatMs) {
       return false;
     }
     this.seq += 1;

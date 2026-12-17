@@ -8,6 +8,7 @@ import {
   INPUT,
   PAIRING,
   parseControllerMessage,
+  parseHostMessage,
   PHONE_LINK_PATH,
   type RefusalReason,
   type ServerToController,
@@ -15,7 +16,7 @@ import {
   WIFI_REFUSAL_MESSAGE,
 } from "../src/net/protocol";
 import { isSameNetwork, isThisComputer, type LanAddress, normalizeAddress } from "./network";
-import { RateLimiter } from "./RateLimiter";
+import { RateLimiter } from "../src/net/RateLimiter";
 import { type PairResult, SessionRegistry } from "./SessionRegistry";
 
 export interface PairingServerOptions {
@@ -113,8 +114,17 @@ export function attachPairingServer(httpServer: Server, options: PairingServerOp
     log(`Game page connected (session ${session.id}).`);
     sendPairing(session.id);
 
-    socket.on("message", () => {
-      // The game page sends nothing yet. Ignore anything it sends.
+    // The game page sends WebRTC setup messages and pings for its paired phone. They are passed
+    // on to that phone only; with no phone paired they are dropped.
+    const limiter = new RateLimiter(INPUT.maxMessagesPerSecond, INPUT.maxMessagesPerSecond, now());
+    socket.on("message", (data, isBinary) => {
+      if (!limiter.take(now())) return;
+      const message = isBinary ? null : parseHostMessage(data.toString());
+      if (!message) return;
+      const controllerId = registry.controllerOf(session.id);
+      const phone = controllerId === null ? undefined : controllers.get(controllerId);
+      if (!phone) return;
+      sendController(phone, message.type === "signal" ? { type: "signal", signal: message.signal } : { type: "ping", t: message.t });
     });
     socket.on("close", () => {
       hosts.delete(session.id);
@@ -145,17 +155,17 @@ export function attachPairingServer(httpServer: Server, options: PairingServerOp
       const sessionId = registry.sessionOfController(controllerId);
 
       if (sessionId !== null) {
-        // Paired: only driving input is accepted. Anything else, and stale or repeated
-        // messages (seq not higher than the last one), are dropped.
-        if (message?.type !== "input" || message.seq <= lastSeq) return;
-        lastSeq = message.seq;
-        sendHost(sessionId, {
-          type: "input",
-          steering: message.steering,
-          throttle: message.throttle,
-          brake: message.brake,
-          handbrake: message.handbrake,
-        });
+        // Paired: driving input, WebRTC setup and ping answers go to the game. Anything else,
+        // and stale or repeated input (seq not higher than the last one), is dropped.
+        if (message?.type === "input") {
+          if (message.seq <= lastSeq) return;
+          lastSeq = message.seq;
+          sendHost(sessionId, message);
+        } else if (message?.type === "signal") {
+          sendHost(sessionId, { type: "signal", signal: message.signal });
+        } else if (message?.type === "pong") {
+          sendHost(sessionId, { type: "pong", t: message.t });
+        }
         return;
       }
 
@@ -163,8 +173,8 @@ export function attachPairingServer(httpServer: Server, options: PairingServerOp
         refuse(socket, "malformed", "The phone sent a message the game does not understand. Reload the page.", true);
         return;
       }
-      if (message.type === "input") {
-        return; // Input before pairing (for example from a page that reconnected): ignore.
+      if (message.type !== "pair") {
+        return; // Input or setup before pairing (for example from a page that reconnected): ignore.
       }
       reportPair(socket, registry.pair(message.code, controllerId));
     });

@@ -81,6 +81,9 @@ function start(): void {
       mirrorFrames: mirrors.renderCount,
       started,
       phoneFresh: phoneInput.isFresh(performance.now()),
+      phoneTransport: phoneLink.transport(performance.now()),
+      phoneDirect: phoneLink.directOpen,
+      phoneDelayMs: phoneLink.delayMs,
       driveSteer: lastDrive.steer,
       driveThrottle: lastDrive.throttle,
       cityBlocks: world.loadedBlocks,
@@ -116,8 +119,13 @@ function start(): void {
     const drive = started ? mergeInputs(input.readVehicleInput(), phoneInput.read(now)) : NEUTRAL_INPUT;
     lastDrive = drive;
     if (inputChip) {
-      inputChip.textContent = phoneFresh ? "Phone" : "Keyboard";
+      const via = phoneLink.transport(now);
+      const delay = phoneLink.delayMs;
+      inputChip.textContent = phoneFresh
+        ? `Phone · ${via === "webrtc" ? "WebRTC" : "WebSocket"}${delay === null ? "" : ` · ${Math.round(delay)} ms`}`
+        : "Keyboard";
       inputChip.dataset.source = phoneFresh ? "phone" : "keyboard";
+      inputChip.dataset.transport = phoneFresh && via ? via : "";
     }
 
     // Fixed-step simulation: the car advances exactly one physics step per tick.

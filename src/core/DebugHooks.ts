@@ -20,6 +20,12 @@ export interface DebugSnapshot {
   readonly started: boolean;
   /** True while recent phone controls are arriving. */
   readonly phoneFresh: boolean;
+  /** How the latest phone input arrived (null if none in the last 1.5 s). */
+  readonly phoneTransport: "webrtc" | "websocket" | null;
+  /** True while the direct WebRTC data channel to the phone is open. */
+  readonly phoneDirect: boolean;
+  /** Smoothed round-trip delay to the phone in milliseconds, or null. */
+  readonly phoneDelayMs: number | null;
   /** The steering and throttle the car received last frame (keyboard and phone combined). */
   readonly driveSteer: number;
   readonly driveThrottle: number;

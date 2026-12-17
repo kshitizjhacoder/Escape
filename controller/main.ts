@@ -2,6 +2,7 @@ import { INPUT, NEUTRAL_DRIVE, PHONE_LINK_PATH } from "../src/net/protocol";
 import "./controller.css";
 import { InputSender } from "./controls";
 import { codeFromUrl, type ControllerView, parseServerToController, viewAfter } from "./pairingClient";
+import { PhonePeer } from "./PhonePeer";
 import { TouchControls } from "./TouchControls";
 
 /**
@@ -35,9 +36,31 @@ if (window.location.search) {
   window.history.replaceState(null, "", window.location.pathname);
 }
 
+function sendServer(message: unknown): void {
+  if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message));
+}
+
+/** Show which way the controls travel. */
+function showLink(): void {
+  linkText.textContent = peer.isOpen ? "Connected · direct (WebRTC)" : "Connected · through the laptop (WebSocket)";
+  controlsPanel.dataset.transport = peer.isOpen ? "webrtc" : "websocket";
+}
+
+// Direct WebRTC link to the game. Controls use it when it is open, and the WebSocket otherwise.
+const peer = new PhonePeer(
+  (signal) => sendServer({ type: "signal", signal }),
+  (open) => {
+    // The data channel drops lost messages, so send the full controls on every tick there.
+    sender.everyTick = open;
+    showLink();
+  },
+  (t) => peer.send(JSON.stringify({ type: "pong", t })),
+);
+
 const sender = new InputSender(
   (message) => {
-    if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message));
+    const text = JSON.stringify(message);
+    if (!peer.send(text)) sendServer(message);
   },
   () => performance.now(),
 );
@@ -63,9 +86,11 @@ function setDriving(on: boolean): void {
     sender.update(NEUTRAL_DRIVE);
     sender.tick();
     sendTimer = window.setInterval(() => sender.tick(), INPUT.sendIntervalMs);
+    peer.start();
   } else if (!on && sendTimer !== null) {
     window.clearInterval(sendTimer);
     sendTimer = null;
+    peer.close();
   }
 }
 
@@ -87,7 +112,7 @@ function show(next: ControllerView): void {
       break;
     case "paired":
       status.textContent = "Connected.";
-      linkText.textContent = "Connected · press Start on the game screen";
+      showLink();
       if ("vibrate" in navigator) navigator.vibrate(60);
       break;
     case "refused":
@@ -131,7 +156,16 @@ function connect(): void {
   ws.addEventListener("message", (event) => {
     if (typeof event.data !== "string") return;
     const message = parseServerToController(event.data);
-    if (message) show(viewAfter(message));
+    if (!message) return;
+    if (message.type === "signal") {
+      peer.handleSignal(message.signal);
+      return;
+    }
+    if (message.type === "ping") {
+      ws.send(JSON.stringify({ type: "pong", t: message.t }));
+      return;
+    }
+    show(viewAfter(message, view));
   });
   ws.addEventListener("close", () => {
     if (socket !== ws) return;
@@ -176,5 +210,13 @@ fullscreen.addEventListener("click", () => {
     })
     .catch(() => undefined);
 });
+
+// Development-only hooks for the browser tests.
+if (import.meta.env.DEV) {
+  (window as unknown as { __ESCAPE_PHONE__: unknown }).__ESCAPE_PHONE__ = {
+    transport: () => (peer.isOpen ? "webrtc" : "websocket"),
+    closeDirectLink: () => peer.close(),
+  };
+}
 
 connect();

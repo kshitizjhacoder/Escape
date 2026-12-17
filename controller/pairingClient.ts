@@ -1,4 +1,4 @@
-import type { RefusalReason, ServerToController } from "../src/net/protocol";
+import { parseSignal, type RefusalReason, type ServerToController } from "../src/net/protocol";
 
 const REASONS: readonly RefusalReason[] = ["wifi", "origin", "bad-code", "expired", "locked", "busy", "malformed"];
 
@@ -17,6 +17,13 @@ export function parseServerToController(raw: string): ServerToController | null 
   }
   if (m.type === "host-left") {
     return { type: "host-left" };
+  }
+  if (m.type === "signal") {
+    const signal = parseSignal(m.signal);
+    return signal ? { type: "signal", signal } : null;
+  }
+  if (m.type === "ping" && typeof m.t === "number" && Number.isFinite(m.t)) {
+    return { type: "ping", t: m.t };
   }
   if (
     m.type === "refused" &&
@@ -42,11 +49,14 @@ export type ControllerView =
   | { readonly kind: "lost" };
 
 /**
- * Next screen after a server message. A wrong or expired code lets the player type the code
+ * Next screen after a server message. Setup messages and pings do not change the screen. A wrong or expired code lets the player type the code
  * again on the same connection. Other refusals close the connection and offer "Try again".
  */
-export function viewAfter(message: ServerToController): ControllerView {
+export function viewAfter(message: ServerToController, current: ControllerView = { kind: "connecting" }): ControllerView {
   switch (message.type) {
+    case "signal":
+    case "ping":
+      return current;
     case "paired":
       return { kind: "paired" };
     case "host-left":
