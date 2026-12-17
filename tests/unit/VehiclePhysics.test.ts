@@ -1,0 +1,188 @@
+import { describe, expect, it } from "vitest";
+import { GameConfig } from "../../src/core/GameConfig";
+import {
+  NEUTRAL_INPUT,
+  REST_STATE,
+  stepVehicle,
+  type VehicleInput,
+  type VehicleState,
+} from "../../src/vehicle/VehiclePhysics";
+
+const DT = 1 / 60;
+const c = GameConfig.vehicle;
+
+function run(
+  state: VehicleState,
+  input: VehicleInput,
+  seconds: number,
+  dt = DT,
+): VehicleState {
+  let s = state;
+  const steps = Math.round(seconds / dt);
+  for (let i = 0; i < steps; i += 1) {
+    s = stepVehicle(s, input, dt);
+  }
+  return s;
+}
+
+const FULL_THROTTLE: VehicleInput = { ...NEUTRAL_INPUT, throttle: 1 };
+const FULL_BRAKE: VehicleInput = { ...NEUTRAL_INPUT, brake: 1 };
+
+describe("stepVehicle: acceleration and speed limits", () => {
+  it("stays still with no input", () => {
+    const s = run(REST_STATE, NEUTRAL_INPUT, 2);
+    expect(s.speed).toBe(0);
+    expect(s.x).toBe(0);
+    expect(s.z).toBe(0);
+  });
+
+  it("speeds up with full throttle", () => {
+    const s = run(REST_STATE, FULL_THROTTLE, 1);
+    expect(s.speed).toBeGreaterThan(5);
+  });
+
+  it("never goes faster than the forward top speed", () => {
+    const s = run(REST_STATE, FULL_THROTTLE, 60);
+    expect(s.speed).toBeLessThanOrEqual(c.maxForwardSpeed + 1e-9);
+  });
+
+  it("approaches a high terminal speed where drag balances engine force (above 85% of top speed)", () => {
+    // Drag and rolling resistance balance the fading engine force below the nominal top speed.
+    // That is expected for this model; tune dragCoefficient if the car should reach top speed.
+    const s = run(REST_STATE, FULL_THROTTLE, 60);
+    expect(s.speed).toBeGreaterThan(c.maxForwardSpeed * 0.85);
+  });
+
+  it("moves forward into -Z when heading is 0", () => {
+    const s = run(REST_STATE, FULL_THROTTLE, 2);
+    expect(s.z).toBeLessThan(0);
+    expect(Math.abs(s.x)).toBeLessThan(1e-9);
+  });
+});
+
+describe("stepVehicle: braking and reverse", () => {
+  it("brakes a moving car to a stop within a few seconds", () => {
+    let s = run(REST_STATE, FULL_THROTTLE, 5);
+    let seconds = 0;
+    while (s.speed > 0 && seconds < 10) {
+      s = stepVehicle(s, FULL_BRAKE, DT);
+      seconds += DT;
+    }
+    expect(s.speed).toBe(0);
+    expect(seconds).toBeLessThan(5);
+  });
+
+  it("does not stop instantly: braking takes time", () => {
+    const moving = run(REST_STATE, FULL_THROTTLE, 5);
+    const afterOneStep = stepVehicle(moving, FULL_BRAKE, DT);
+    expect(afterOneStep.speed).toBeGreaterThan(0);
+    expect(afterOneStep.speed).toBeLessThan(moving.speed);
+  });
+
+  it("brake at rest reverses, up to the reverse top speed", () => {
+    const s = run(REST_STATE, FULL_BRAKE, 30);
+    expect(s.speed).toBeLessThan(0);
+    expect(s.speed).toBeGreaterThanOrEqual(-c.maxReverseSpeed - 1e-9);
+    expect(s.z).toBeGreaterThan(0);
+  });
+
+  it("throttle while reversing brakes the car", () => {
+    const reversing = run(REST_STATE, FULL_BRAKE, 2);
+    const braked = stepVehicle(reversing, FULL_THROTTLE, DT);
+    expect(braked.speed).toBeGreaterThan(reversing.speed);
+  });
+});
+
+describe("stepVehicle: resistance", () => {
+  it("coasts to a stop without input", () => {
+    const moving = run(REST_STATE, FULL_THROTTLE, 5);
+    const coasting = run(moving, NEUTRAL_INPUT, 60);
+    expect(coasting.speed).toBe(0);
+  });
+
+  it("does not let rolling resistance reverse the car", () => {
+    const slow: VehicleState = { ...REST_STATE, speed: 0.1 };
+    const s = stepVehicle(slow, NEUTRAL_INPUT, DT);
+    expect(s.speed).toBeGreaterThanOrEqual(0);
+    expect(s.speed).toBeLessThan(slow.speed);
+  });
+
+  it("stops a car creeping at a very low speed (no endless drift)", () => {
+    const creeping: VehicleState = { ...REST_STATE, speed: 0.01 };
+    const s = run(creeping, NEUTRAL_INPUT, 1);
+    expect(s.speed).toBe(0);
+  });
+
+  it("handbrake slows the car faster than coasting", () => {
+    const moving = run(REST_STATE, FULL_THROTTLE, 5);
+    const coast = stepVehicle(moving, NEUTRAL_INPUT, DT);
+    const handbrake = stepVehicle(moving, { ...NEUTRAL_INPUT, handbrake: true }, DT);
+    expect(handbrake.speed).toBeLessThan(coast.speed);
+  });
+});
+
+describe("stepVehicle: steering", () => {
+  const cruising = run(REST_STATE, FULL_THROTTLE, 3);
+
+  it("turns right (heading increases, car moves towards +X) when steering right", () => {
+    const s = run(cruising, { ...NEUTRAL_INPUT, throttle: 0.5, steer: 1 }, 1);
+    expect(s.heading).toBeGreaterThan(cruising.heading);
+    expect(s.x).toBeGreaterThan(cruising.x);
+  });
+
+  it("turns left when steering left", () => {
+    const s = run(cruising, { ...NEUTRAL_INPUT, throttle: 0.5, steer: -1 }, 1);
+    expect(s.heading).toBeLessThan(cruising.heading);
+    expect(s.x).toBeLessThan(cruising.x);
+  });
+
+  it("does not turn when stopped", () => {
+    const s = run(REST_STATE, { ...NEUTRAL_INPUT, steer: 1 }, 1);
+    expect(s.heading).toBe(0);
+  });
+
+  it("follows a wider curve at high speed than at low speed (less sharp per metre travelled)", () => {
+    // Curvature = heading change per metre travelled.
+    const curvatureAt = (speed: number): number => {
+      const start: VehicleState = { ...REST_STATE, speed };
+      const next = stepVehicle(start, { ...NEUTRAL_INPUT, steer: 1 }, DT);
+      const metres = speed * DT;
+      return (next.heading - start.heading) / metres;
+    };
+    expect(curvatureAt(30)).toBeLessThan(curvatureAt(5));
+  });
+
+  it("handbrake turns the car more sharply while moving", () => {
+    const steerInput: VehicleInput = { ...NEUTRAL_INPUT, steer: 1 };
+    const normal = stepVehicle(cruising, steerInput, DT).heading;
+    const drift = stepVehicle(cruising, { ...steerInput, handbrake: true }, DT).heading;
+    expect(drift).toBeGreaterThan(normal);
+  });
+});
+
+describe("stepVehicle: frame-rate independence and input handling", () => {
+  it("gives nearly the same result at 60 Hz and 120 Hz for the same drive", () => {
+    const at60 = run(REST_STATE, { ...NEUTRAL_INPUT, throttle: 1, steer: 0.3 }, 3, 1 / 60);
+    const at120 = run(REST_STATE, { ...NEUTRAL_INPUT, throttle: 1, steer: 0.3 }, 3, 1 / 120);
+    expect(Math.abs(at60.speed - at120.speed) / at60.speed).toBeLessThan(0.02);
+    expect(Math.abs(at60.z - at120.z) / Math.abs(at60.z)).toBeLessThan(0.02);
+  });
+
+  it("clamps out-of-range inputs", () => {
+    const wild = stepVehicle(REST_STATE, { throttle: 50, brake: 0, steer: -9, handbrake: false }, DT);
+    const normal = stepVehicle(REST_STATE, { throttle: 1, brake: 0, steer: -1, handbrake: false }, DT);
+    expect(wild).toEqual(normal);
+  });
+
+  it("rejects a zero or negative time step", () => {
+    expect(() => stepVehicle(REST_STATE, NEUTRAL_INPUT, 0)).toThrow(RangeError);
+    expect(() => stepVehicle(REST_STATE, NEUTRAL_INPUT, -DT)).toThrow(RangeError);
+  });
+
+  it("does not modify the state it was given", () => {
+    const before: VehicleState = { ...REST_STATE, speed: 10 };
+    const snapshot = { ...before };
+    stepVehicle(before, FULL_THROTTLE, DT);
+    expect(before).toEqual(snapshot);
+  });
+});
