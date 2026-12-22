@@ -31,6 +31,8 @@ const modeTilt = byId<HTMLButtonElement>("mode-tilt");
 const tiltCentre = byId<HTMLButtonElement>("tilt-centre");
 const steerHint = byId<HTMLElement>("steer-hint");
 const steerMessage = byId<HTMLElement>("steer-message");
+const tiltMeter = byId<HTMLElement>("tilt-meter");
+const tiltMeterFill = byId<HTMLElement>("tilt-meter-fill");
 
 let socket: WebSocket | null = null;
 let view: ControllerView = { kind: "connecting" };
@@ -124,8 +126,18 @@ function showSteerMessage(text: string | null): void {
 let autoTilt = storedSteerMode() !== "wheel" && TiltSteering.support() === "ok";
 let tiltWait: number | null = null;
 
+/** The TILT steer bar: half the bar is full lock to that side. */
+function showTiltMeter(steering: number): void {
+  const half = Math.min(1, Math.abs(steering)) * 50;
+  tiltMeterFill.style.width = `${half}%`;
+  tiltMeterFill.style.left = steering < 0 ? `${50 - half}%` : "50%";
+}
+
 const tilt = new TiltSteering(
-  (steering) => touch.setTiltSteering(steering),
+  (steering) => {
+    touch.setTiltSteering(steering);
+    showTiltMeter(steering);
+  },
   () => {
     if (tiltWait !== null) {
       window.clearTimeout(tiltWait);
@@ -145,6 +157,8 @@ function applySteerMode(mode: SteerMode): void {
   modeWheel.setAttribute("aria-pressed", String(mode === "wheel"));
   modeTilt.setAttribute("aria-pressed", String(mode === "tilt"));
   tiltCentre.hidden = mode !== "tilt";
+  tiltMeter.hidden = mode !== "tilt";
+  showTiltMeter(0);
   steerHint.textContent = mode === "tilt" ? "Turn the phone like a wheel · CENTRE sets straight" : "Drag left / right to steer";
   controlsPanel.dataset.steer = mode;
 }
@@ -153,6 +167,8 @@ function useWheel(message: string | null): void {
   if (tiltWait !== null) window.clearTimeout(tiltWait);
   tiltWait = null;
   applySteerMode("wheel");
+// TILT was chosen before but this page cannot read the sensors (plain http): say why it is WHEEL.
+if (storedSteerMode() === "tilt" && TiltSteering.support() === "insecure") showSteerMessage(TILT_HTTPS_MESSAGE);
   showSteerMessage(message);
 }
 

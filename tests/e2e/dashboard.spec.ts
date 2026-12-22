@@ -23,7 +23,8 @@ async function openGame(page: Page): Promise<string[]> {
     if (msg.type() === "error") problems.push(`console: ${msg.text()}`);
   });
   page.on("pageerror", (err) => problems.push(`page error: ${err.message}`));
-  await page.goto("/");
+  // These tests check the cockpit, so open the game in the cockpit view (the default is third person).
+  await page.goto("/?view=cockpit");
   await expect(page.locator("#game canvas")).toHaveCount(1);
   await page.click("#start-keyboard");
   await page.waitForTimeout(400);

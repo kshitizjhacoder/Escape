@@ -10,6 +10,9 @@ import { phoneLinkPlugin } from "./server/vitePhoneLink";
 // this computer only (used by the automated browser tests).
 const lan = resolveLanAddress(process.env, networkInterfaces());
 
+// ESCAPE_PORT moves the dev server off 5173 (so two checkouts can run their browser tests at once).
+const devPort = Number(process.env.ESCAPE_PORT) || 5173;
+
 // base "./" keeps asset paths relative, so the same build works
 // on GitHub Pages subpaths and from the local game server later.
 //
@@ -24,7 +27,7 @@ export default defineConfig(({ mode }) => ({
   ],
   server: {
     host: lan.address,
-    port: 5173,
+    port: devPort,
     strictPort: true,
   },
   preview: {

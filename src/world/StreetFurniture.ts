@@ -47,9 +47,9 @@ export const TREES: Record<TreeKind, FurnitureDesign> = {
       const s = p.size;
       at(b, p);
       b.cylinder(0, 0, 0, 0.2 * s, 0.14 * s, 2.3 * s, 0x5a3f2a, 7, BARK);
-      b.cylinder(0, 1.9 * s, 0, 1.1 * s, 1.6 * s, 1.0 * s, 0x47752f, 8, LEAF);
-      b.cylinder(0, 2.9 * s, 0, 1.6 * s, 1.25 * s, 0.9 * s, 0x4f7f35, 8, LEAF);
-      b.cylinder(0, 3.8 * s, 0, 1.25 * s, 0, 1.0 * s, 0x588a3b, 8, LEAF);
+      b.cylinder(0, 1.9 * s, 0, 1.1 * s, 1.6 * s, 1.0 * s, 0x3f9a2a, 8, LEAF);
+      b.cylinder(0, 2.9 * s, 0, 1.6 * s, 1.25 * s, 0.9 * s, 0x48a531, 8, LEAF);
+      b.cylinder(0, 3.8 * s, 0, 1.25 * s, 0, 1.0 * s, 0x55b03a, 8, LEAF);
     },
   },
   pine: {
@@ -60,9 +60,9 @@ export const TREES: Record<TreeKind, FurnitureDesign> = {
       const s = p.size;
       at(b, p);
       b.cylinder(0, 0, 0, 0.17 * s, 0.12 * s, 2.0 * s, 0x4e3524, 6, BARK);
-      b.cylinder(0, 1.7 * s, 0, 1.4 * s, 0, 2.0 * s, 0x2c5530, 8, LEAF);
-      b.cylinder(0, 2.9 * s, 0, 1.1 * s, 0, 1.8 * s, 0x316036, 8, LEAF);
-      b.cylinder(0, 4.0 * s, 0, 0.75 * s, 0, 1.6 * s, 0x386b3c, 8, LEAF);
+      b.cylinder(0, 1.7 * s, 0, 1.4 * s, 0, 2.0 * s, 0x22703a, 8, LEAF);
+      b.cylinder(0, 2.9 * s, 0, 1.1 * s, 0, 1.8 * s, 0x287c3f, 8, LEAF);
+      b.cylinder(0, 4.0 * s, 0, 0.75 * s, 0, 1.6 * s, 0x2f8845, 8, LEAF);
     },
   },
   poplar: {
@@ -73,9 +73,9 @@ export const TREES: Record<TreeKind, FurnitureDesign> = {
       const s = p.size;
       at(b, p);
       b.cylinder(0, 0, 0, 0.16 * s, 0.11 * s, 2.0 * s, 0x6b5a45, 6, BARK);
-      b.cylinder(0, 1.5 * s, 0, 0.55 * s, 0.85 * s, 2.0 * s, 0x5a8a3a, 7, LEAF);
-      b.cylinder(0, 3.5 * s, 0, 0.85 * s, 0.6 * s, 2.2 * s, 0x64953f, 7, LEAF);
-      b.cylinder(0, 5.7 * s, 0, 0.6 * s, 0, 1.5 * s, 0x6c9d45, 7, LEAF);
+      b.cylinder(0, 1.5 * s, 0, 0.55 * s, 0.85 * s, 2.0 * s, 0x55a832, 7, LEAF);
+      b.cylinder(0, 3.5 * s, 0, 0.85 * s, 0.6 * s, 2.2 * s, 0x62b33a, 7, LEAF);
+      b.cylinder(0, 5.7 * s, 0, 0.6 * s, 0, 1.5 * s, 0x6fbd42, 7, LEAF);
     },
   },
   birch: {
@@ -87,9 +87,9 @@ export const TREES: Record<TreeKind, FurnitureDesign> = {
       at(b, p);
       // White trunk; the bark texture adds the dark cracks.
       b.cylinder(0, 0, 0, 0.14 * s, 0.09 * s, 3.4 * s, 0xe9e5da, 6, BARK);
-      b.cylinder(0.25 * s, 2.6 * s, 0.1 * s, 0.7 * s, 1.0 * s, 0.9 * s, 0x86b257, 7, LEAF);
-      b.cylinder(-0.2 * s, 3.2 * s, -0.15 * s, 1.0 * s, 0.75 * s, 1.0 * s, 0x93bd60, 7, LEAF);
-      b.cylinder(0, 4.2 * s, 0, 0.75 * s, 0, 0.9 * s, 0x9cc468, 7, LEAF);
+      b.cylinder(0.25 * s, 2.6 * s, 0.1 * s, 0.7 * s, 1.0 * s, 0.9 * s, 0x8acb4e, 7, LEAF);
+      b.cylinder(-0.2 * s, 3.2 * s, -0.15 * s, 1.0 * s, 0.75 * s, 1.0 * s, 0x98d45a, 7, LEAF);
+      b.cylinder(0, 4.2 * s, 0, 0.75 * s, 0, 0.9 * s, 0xa6dc66, 7, LEAF);
     },
   },
   blossom: {
@@ -100,9 +100,9 @@ export const TREES: Record<TreeKind, FurnitureDesign> = {
       const s = p.size;
       at(b, p);
       b.cylinder(0, 0, 0, 0.17 * s, 0.12 * s, 1.9 * s, 0x47302a, 6, BARK);
-      b.cylinder(0, 1.7 * s, 0, 1.3 * s, 2.0 * s, 0.8 * s, 0xe8a1bd, 8, LEAF);
-      b.cylinder(0, 2.5 * s, 0, 2.0 * s, 1.5 * s, 0.7 * s, 0xf0b4cb, 8, LEAF);
-      b.cylinder(0, 3.2 * s, 0, 1.5 * s, 0, 0.6 * s, 0xf5c6d6, 8, LEAF);
+      b.cylinder(0, 1.7 * s, 0, 1.3 * s, 2.0 * s, 0.8 * s, 0xf08fb8, 8, LEAF);
+      b.cylinder(0, 2.5 * s, 0, 2.0 * s, 1.5 * s, 0.7 * s, 0xf7a6c8, 8, LEAF);
+      b.cylinder(0, 3.2 * s, 0, 1.5 * s, 0, 0.6 * s, 0xfcc0d8, 8, LEAF);
     },
   },
   palm: {
@@ -121,12 +121,12 @@ export const TREES: Record<TreeKind, FurnitureDesign> = {
         const ax = Math.sin(a);
         const az = Math.cos(a);
         at(b, p, ax * 1.0 * s, az * 1.0 * s, a);
-        b.box(0, top + 0.15 * s, 0, 0.55 * s, 0.06, 1.9 * s, 0x3f8a3a, LEAF);
+        b.box(0, top + 0.15 * s, 0, 0.55 * s, 0.06, 1.9 * s, 0x3aa83a, LEAF);
         at(b, p, ax * 2.35 * s, az * 2.35 * s, a);
-        b.box(0, top - 0.3 * s, 0, 0.42 * s, 0.06, 0.95 * s, 0x4a9441, LEAF);
+        b.box(0, top - 0.3 * s, 0, 0.42 * s, 0.06, 0.95 * s, 0x45b444, LEAF);
       }
       at(b, p);
-      b.cylinder(0, top + 0.2 * s, 0, 0.45 * s, 0, 0.6 * s, 0x468f3d, 6, LEAF);
+      b.cylinder(0, top + 0.2 * s, 0, 0.45 * s, 0, 0.6 * s, 0x40a83c, 6, LEAF);
     },
   },
 };

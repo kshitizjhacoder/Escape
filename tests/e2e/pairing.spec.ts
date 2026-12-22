@@ -6,6 +6,9 @@ import { type Browser, devices, expect, type Page, test } from "@playwright/test
  * The tests serve on 127.0.0.1, so both "devices" are on this computer.
  */
 
+/** Same port as playwright.config.ts (ESCAPE_PORT, default 5173). */
+const ORIGIN = `http://127.0.0.1:${Number(process.env.ESCAPE_PORT) || 5173}`;
+
 interface Snapshot {
   x: number;
   z: number;
@@ -53,8 +56,8 @@ test.describe("phone linking screen", () => {
 
     expect(code).toMatch(/^\d{6}$/);
     await expect(page.locator("#pairing-code")).toHaveText(`${code.slice(0, 3)} ${code.slice(3)}`);
-    expect(url).toBe(`http://127.0.0.1:5173/controller.html?code=${code}`);
-    await expect(page.locator("#pairing-address")).toHaveText("http://127.0.0.1:5173");
+    expect(url).toBe(`${ORIGIN}/controller.html?code=${code}`);
+    await expect(page.locator("#pairing-address")).toHaveText(ORIGIN);
     await expect(page.locator("#pairing-expiry")).toHaveText(/New code in \d+ s/);
     await expect(page.locator("#pairing-status")).toHaveText("Waiting for your phone…");
     await expect(page.locator("#start-phone")).toBeDisabled();
@@ -89,7 +92,7 @@ test.describe("phone linking screen", () => {
     await expect(phone.locator("#controls")).toBeVisible();
     await expect(phone.locator("#controller")).toBeHidden();
     // The used code is removed from the phone's address bar.
-    expect(phone.url()).toBe("http://127.0.0.1:5173/controller.html");
+    expect(phone.url()).toBe(`${ORIGIN}/controller.html`);
 
     await expect(page.locator("#pairing")).toHaveAttribute("data-state", "connected");
     await expect(page.locator("#pairing-status")).toHaveText("Phone connected. Press Start.");
@@ -114,7 +117,7 @@ test.describe("phone linking screen", () => {
 
   test("the phone can type the code by hand, and a wrong code says how many tries are left", async ({ page, browser }, testInfo) => {
     const { code } = await openTv(page);
-    const phone = await openPhone(browser, "http://127.0.0.1:5173/controller.html");
+    const phone = await openPhone(browser, `${ORIGIN}/controller.html`);
     await expect(phone.locator("#controller")).toHaveAttribute("data-state", "enter-code");
 
     const wrong = code === "000000" ? "111111" : "000000";
@@ -171,8 +174,9 @@ test.describe("phone linking screen", () => {
     await page.keyboard.press("Enter");
     await expect(page.locator("#pairing")).toHaveClass(/pairing--hidden/);
     await page.keyboard.down("KeyW");
-    await page.waitForTimeout(1500);
+    // The first W press cranks the engine (about 0.9 s) before the car moves, and software
+    // rendering runs at a few FPS, so wait for speed, not time.
+    await expect.poll(async () => (await snapshot(page)).speed, { timeout: 30_000 }).toBeGreaterThan(3);
     await page.keyboard.up("KeyW");
-    expect((await snapshot(page)).speed).toBeGreaterThan(3);
   });
 });

@@ -17,6 +17,15 @@ export class SceneManager {
       Math.min(window.devicePixelRatio, GameConfig.maxPixelRatio),
     );
     this.renderer.setSize(window.innerWidth, window.innerHeight);
+    // Filmic tone mapping keeps the bright sunlight from washing out; sRGB output.
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = GameConfig.scene.exposure;
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    // Sun shadows (the light and its shadow camera are set up by the world). The shadow map is
+    // redrawn once per frame, by the main render only, not again for the mirror camera.
+    this.renderer.shadowMap.enabled = GameConfig.scene.shadows;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.autoUpdate = false;
     container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
@@ -35,7 +44,15 @@ export class SceneManager {
   }
 
   render(): void {
+    this.renderer.shadowMap.needsUpdate = true;
     this.renderer.render(this.scene, this.camera);
+  }
+
+  /** Let every mesh of `object` (e.g. the player's car) cast sun shadows. */
+  castShadows(object: THREE.Object3D): void {
+    object.traverse((child) => {
+      if (child instanceof THREE.Mesh) child.castShadow = true;
+    });
   }
 
   dispose(): void {

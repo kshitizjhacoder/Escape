@@ -77,7 +77,7 @@ export class PairingScreen {
     const keys = element(
       "p",
       { class: "pairing__keys" },
-      "Keyboard: W / S or arrow keys to drive · A / D to steer · Space handbrake · hold C to look around · Q / E turn signals · I engine · H horn · L lights · N night · R reset · Enter to start",
+      "Keyboard: W / S or arrow keys to drive · A / D to steer · Space handbrake · hold C to look around · V chase / cockpit view · Q / E turn signals · I engine · H horn · L lights · N night · R reset · Enter to start",
     );
 
     const tiltNote = element(

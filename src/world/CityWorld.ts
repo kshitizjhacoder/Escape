@@ -29,9 +29,11 @@ import {
   VERGE_OUTER,
 } from "./Ground";
 import { between, hash3, pick, seededRandom } from "./Random";
+import { Sky, sunDirection } from "./Sky";
 import { type FurnitureDesign, LAMPS, plantingFor, type TreeKind, TREES, treeSize } from "./StreetFurniture";
 
 const w = GameConfig.world;
+const look = GameConfig.scene;
 
 /** Centre-line dash: 3 m painted, 10 m apart. */
 export const DASH_LENGTH = 3;
@@ -159,14 +161,36 @@ export function placeFurniture(seed: number, plan: BlockPlan): PlacedFurniture[]
 }
 
 /** Grass tint by kind of lawn: park grass is lush, garden lawns a little lighter, verges a little drier. */
-export const GRASS_TINT = { park: 0x6a9a48, lawn: 0x7fa257, verge: 0x8aa35e } as const;
+export const GRASS_TINT = { park: 0x58b836, lawn: 0x6cc443, verge: 0x7cc84c } as const;
 /** Gravel colour of park paths. */
-const PATH_COLOUR = 0xc9bea3;
+const PATH_COLOUR = 0xe6d3a8;
+/** Flower colours for park beds and verges: red, yellow, pink, violet, orange, white. */
+const FLOWERS = [0xe8303a, 0xffd23f, 0xff6fae, 0x9b5de5, 0xff8c2a, 0xfaf6ee] as const;
+/** Flowers use the foliage surface (speckled petals), so the drawn ground stays lawn or paving. */
+const PETALS: Facade = { surface: "leaf", cellWidth: 0.5, floorHeight: 0.5 };
+
+/**
+ * A flower bed: a strip `long` × `wide` metres centred at (cx, cz) on ground at y0, planted
+ * with low clumps of mixed colours. Visual only: too low to be solid, and not recorded.
+ */
+function flowerBed(b: GeometryBuilder, random: () => number, cx: number, y0: number, cz: number, long: number, wide: number, alongX: boolean): void {
+  const count = Math.max(3, Math.round(long * 1.6));
+  for (let i = 0; i < count; i += 1) {
+    const t = ((i + 0.5) / count - 0.5) * (long - 0.4);
+    const o = between(random, -0.3, 0.3) * (wide - 0.3);
+    const x = cx + (alongX ? t : o);
+    const z = cz + (alongX ? o : t);
+    const r = between(random, 0.2, 0.32);
+    b.cylinder(x, y0, z, r, r * 0.7, between(random, 0.15, 0.26), pick(random, FLOWERS), 5, PETALS);
+  }
+}
 const GRASS: Facade = { surface: "grass", cellWidth: GRASS_TILE, floorHeight: GRASS_TILE };
 
 /** Lawn over the whole lot (with crossing gravel paths in a park), and a grass verge along each sidewalk. */
-function buildGreen(b: GeometryBuilder, park: boolean): void {
+function buildGreen(b: GeometryBuilder, park: boolean, random: () => number): void {
   b.box(0, 0, 0, LOT_HALF * 2, LOT_GROUND, LOT_HALF * 2, park ? GRASS_TINT.park : GRASS_TINT.lawn, GRASS);
+  const collide = b.collide;
+  b.collide = false;
   if (park) {
     const pathWidth = PARK_PATH_HALF * 2;
     const half = (LOT_HALF - PARK_PATH_HALF) / 2;
@@ -175,20 +199,37 @@ function buildGreen(b: GeometryBuilder, park: boolean): void {
     for (const side of [-1, 1]) {
       b.box(side * (PARK_PATH_HALF + half), LOT_GROUND, 0, half * 2, 0.02, pathWidth, PATH_COLOUR);
     }
+    // Flower beds along both sides of each path arm, between the path and the park trees.
+    const off = PARK_PATH_HALF + 1.1;
+    for (const arm of [-1, 1]) {
+      for (const side of [-1, 1]) {
+        for (const at of [10, 27]) {
+          flowerBed(b, random, side * off, LOT_GROUND, arm * at, 9, 1.2, false);
+          flowerBed(b, random, arm * at, LOT_GROUND, side * off, 9, 1.2, true);
+        }
+      }
+    }
   }
   const middle = LOT_HALF + (VERGE_INNER + VERGE_OUTER) / 2;
   const across = VERGE_OUTER - VERGE_INNER;
   for (const side of [-1, 1]) {
     b.box(side * middle, CURB_HEIGHT, 0, across, VERGE_HEIGHT, VERGE_END * 2, GRASS_TINT.verge, GRASS);
     b.box(0, CURB_HEIGHT, side * middle, VERGE_END * 2, VERGE_HEIGHT, across, GRASS_TINT.verge, GRASS);
+    // Small flower patches on the verges, between the street trees and the lamps.
+    const vergeY = CURB_HEIGHT + VERGE_HEIGHT;
+    for (const along of [-31, -6, 6, 31]) {
+      flowerBed(b, random, side * middle, vergeY, along, 2.4, 0.9, false);
+      flowerBed(b, random, along, vergeY, side * middle, 2.4, 0.9, true);
+    }
   }
+  b.collide = collide;
 }
 
 /** Ground colour inside a block, by district. */
 const ZONE_GROUND: Record<Zone, number> = {
-  residential: 0x6f8a4e,
-  commercial: 0xa29d92,
-  industrial: 0x85827a,
+  residential: 0x6cb848,
+  commercial: 0xe2cfae,
+  industrial: 0xbcae94,
 };
 
 /** Round to the nearest whole block, so the repeating street pattern moves without a visible jump. */
@@ -204,7 +245,7 @@ export function snapToBlock(v: number): number {
 export function buildBlockGeometry(plan: BlockPlan, furniture: readonly PlacedFurniture[] = []): GeometryBuilder {
   const b = new GeometryBuilder();
   b.place(0, 0, 0, 0);
-  if (isGreen(plan.zone, plan.park)) buildGreen(b, plan.park);
+  if (isGreen(plan.zone, plan.park)) buildGreen(b, plan.park, seededRandom(hash3(0xf10e5, plan.bi, plan.bj)));
   else b.box(0, 0, 0, LOT_HALF * 2, LOT_GROUND, LOT_HALF * 2, ZONE_GROUND[plan.zone]);
   for (const lot of plan.lots) {
     b.place(lot.x, LOT_GROUND, lot.z, lot.rotY);
@@ -226,8 +267,27 @@ export function buildBlockGeometry(plan: BlockPlan, furniture: readonly PlacedFu
 }
 
 /** Lighting for day and night. */
-const DAY = { sky: w.skyColor, sun: 1.0, sky_light: 0.75, glow: 0.15, fogNear: w.fogNear, fogFar: w.fogFar } as const;
-const NIGHT = { sky: 0x0c1526, sun: 0.1, sky_light: 0.16, glow: 1.6, fogNear: 40, fogFar: 260 } as const;
+const DAY = {
+  sky: w.skyColor,
+  sun: look.sunIntensity,
+  sunColor: look.sunColor,
+  sky_light: look.skyLightIntensity,
+  glow: 0.15,
+  fogNear: w.fogNear,
+  fogFar: w.fogFar,
+} as const;
+const NIGHT = {
+  sky: look.nightHorizon,
+  sun: look.moonIntensity,
+  sunColor: look.moonColor,
+  sky_light: look.nightSkyLightIntensity,
+  glow: 1.6,
+  fogNear: 40,
+  fogFar: 260,
+} as const;
+
+/** Surfaces whose meshes cast sun shadows (lawns and lamp bulbs only receive them). */
+const SHADOW_CASTERS: ReadonlySet<Surface> = new Set<Surface>(["plain", "punched", "glass", "leaf", "bark"]);
 
 /** A street tree or lamp of a built block, as far as knocking it over is concerned. */
 interface StandingItem {
@@ -279,7 +339,9 @@ export class CityWorld {
   private nearKey = "";
   private near: Collider[] = [];
   private readonly sun: THREE.DirectionalLight;
+  private readonly sunDir = sunDirection();
   private readonly skyLight: THREE.HemisphereLight;
+  private readonly skyDome = new Sky();
   private readonly fog: THREE.Fog;
   private readonly sky: THREE.Color;
   private night = false;
@@ -297,9 +359,10 @@ export class CityWorld {
     this.ground = new THREE.Mesh(
       // Split into 100 m cells: very large triangles lose depth precision on some GPUs.
       new THREE.PlaneGeometry(2400, 2400, 24, 24),
-      new THREE.MeshLambertMaterial({ color: 0x3d3e40 }),
+      new THREE.MeshLambertMaterial({ color: 0x2a2c30 }),
     );
     this.ground.rotation.x = -Math.PI / 2;
+    this.ground.receiveShadow = true;
     scene.add(this.ground);
 
     this.materials = {
@@ -316,10 +379,25 @@ export class CityWorld {
     this.buildStreets();
     scene.add(this.streets, this.blockRoot);
 
-    this.sun = new THREE.DirectionalLight(0xfff4e0, DAY.sun);
-    this.sun.position.set(-30, 50, 20);
-    this.skyLight = new THREE.HemisphereLight(0xd6e6f5, 0x56653f, DAY.sky_light);
-    scene.add(this.sun, this.skyLight);
+    // Warm sun from the sun's place in the sky, with a shadow camera that follows the car (`update`).
+    this.sun = new THREE.DirectionalLight(DAY.sunColor, DAY.sun);
+    this.sun.castShadow = look.shadows;
+    const shadow = this.sun.shadow;
+    const e = look.shadowHalfExtent;
+    shadow.mapSize.set(look.shadowMapSize, look.shadowMapSize);
+    shadow.camera.left = -e;
+    shadow.camera.right = e;
+    shadow.camera.top = e;
+    shadow.camera.bottom = -e;
+    shadow.camera.near = 1;
+    shadow.camera.far = 400;
+    shadow.bias = -0.0004;
+    shadow.normalBias = 0.04;
+    shadow.camera.updateProjectionMatrix();
+    this.placeSun(0, 0);
+    // Blue sky light from above, warm bounce from the sunlit ground below.
+    this.skyLight = new THREE.HemisphereLight(look.skyLightColor, look.groundBounceColor, DAY.sky_light);
+    scene.add(this.sun, this.sun.target, this.skyLight, this.skyDome.group);
   }
 
   /** True at night. */
@@ -336,8 +414,33 @@ export class CityWorld {
     this.fog.near = look.fogNear;
     this.fog.far = look.fogFar;
     this.sun.intensity = look.sun;
+    this.sun.color.setHex(look.sunColor);
     this.skyLight.intensity = look.sky_light;
     (this.materials.glow as THREE.MeshLambertMaterial).emissiveIntensity = look.glow;
+    this.skyDome.setNight(night);
+  }
+
+  /**
+   * Put the sun's shadow camera over (x, z): a square `shadowHalfExtent` metres around it,
+   * moved in whole shadow-map pixels so the shadow edges do not crawl as the car drives.
+   */
+  private placeSun(x: number, z: number): void {
+    const d = this.sunDir;
+    // Level direction towards the sun (h) and the level axis across it (u). A shadow-map pixel is
+    // `step` metres along u, and step / sin(elevation) metres along h on the ground.
+    const hl = Math.hypot(d.x, d.z) || 1;
+    const hx = d.x / hl;
+    const hz = d.z / hl;
+    const step = (2 * look.shadowHalfExtent) / look.shadowMapSize;
+    const slant = step / Math.max(0.2, d.y);
+    const a = Math.round((x * hz - z * hx) / step) * step;
+    const b = Math.round((x * hx + z * hz) / slant) * slant;
+    const cx = hz * a + hx * b;
+    const cz = -hx * a + hz * b;
+    this.sun.target.position.set(cx, 0, cz);
+    this.sun.position.set(cx + d.x * 200, d.y * 200, cz + d.z * 200);
+    this.sun.target.updateMatrixWorld();
+    this.sun.updateMatrixWorld();
   }
 
   /** What the ground is at (x, z) in this city: asphalt, sidewalk (paving) or grass. Cheap; see `groundAt`. */
@@ -497,6 +600,7 @@ export class CityWorld {
   /** Keep the city around the car. Call once per frame. */
   update(carX: number, carZ: number): void {
     this.ground.position.set(carX, 0, carZ);
+    this.placeSun(carX, carZ);
     this.streets.position.set(snapToBlock(carX), 0, snapToBlock(carZ));
 
     const { bi, bj } = blockOf(carX, carZ);
@@ -575,6 +679,8 @@ export class CityWorld {
       if (geometry) {
         const mesh = new THREE.Mesh(geometry, this.materials[surface]);
         mesh.name = surface;
+        mesh.castShadow = SHADOW_CASTERS.has(surface);
+        mesh.receiveShadow = true;
         meshes[surface] = mesh;
         group.add(mesh);
       }
@@ -621,7 +727,7 @@ export class CityWorld {
     slab.translate(0, 0.5, 0);
     const sidewalks = new THREE.InstancedMesh(
       slab,
-      new THREE.MeshLambertMaterial({ color: 0xb6b3ab }),
+      new THREE.MeshLambertMaterial({ color: 0xdccbb0 }),
       blocks.length * 4,
     );
     const outer = LOT_HALF + SIDEWALK;
@@ -635,11 +741,15 @@ export class CityWorld {
       }
     }
 
-    // Road paint sits on the asphalt with a depth offset, so it never flickers.
-    const paint = new THREE.MeshBasicMaterial({ color: 0xe6e6dc });
-    paint.polygonOffset = true;
-    paint.polygonOffsetFactor = -4;
-    paint.polygonOffsetUnits = -4;
+    // Road paint sits on the asphalt with a depth offset, so it never flickers. Lit, so shadows
+    // fall across it: crisp white zebras and a yellow centre line.
+    const paint = new THREE.MeshLambertMaterial({ color: 0xffffff, emissive: 0x303030 });
+    const yellow = new THREE.MeshLambertMaterial({ color: 0xffc928, emissive: 0x2a2000 });
+    for (const m of [paint, yellow]) {
+      m.polygonOffset = true;
+      m.polygonOffsetFactor = -4;
+      m.polygonOffsetUnits = -4;
+    }
 
     // Centre dashes on the street west of each block (along Z) and south of it (along X),
     // stopping before the zebra crossings.
@@ -648,7 +758,7 @@ export class CityWorld {
     for (let t = -BLOCK / 2 + DASH_PERIOD; t <= BLOCK / 2 - DASH_PERIOD; t += DASH_PERIOD) {
       if (Math.abs(t) + DASH_LENGTH / 2 < BLOCK / 2 - ZEBRA_OFFSET - 2) dashOffsets.push(t);
     }
-    const dashes = new THREE.InstancedMesh(dashGeometry, paint, blocks.length * dashOffsets.length * 2);
+    const dashes = new THREE.InstancedMesh(dashGeometry, yellow, blocks.length * dashOffsets.length * 2);
     let d = 0;
     for (const c of blocks) {
       const streetX = c.x - BLOCK / 2;
@@ -677,6 +787,7 @@ export class CityWorld {
     }
 
     for (const mesh of [sidewalks, dashes, zebras]) {
+      mesh.receiveShadow = true;
       mesh.instanceMatrix.needsUpdate = true;
       mesh.computeBoundingSphere();
     }

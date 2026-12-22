@@ -114,6 +114,41 @@ export const GameConfig = {
     speedoMaxKmh: 160,
   },
 
+  /**
+   * Third-person chase camera (the default view; V switches to the cockpit). It follows from
+   * behind and above, lags a little in turns and when the speed changes, and pulls in when a
+   * building would come between it and the car.
+   */
+  chaseCamera: {
+    /** Distance behind the car's centre at rest, in metres, and the extra distance at top speed. */
+    distance: 6.5,
+    distanceAtSpeed: 1.3,
+    /** Camera height above the road at rest, and the extra height at top speed, in metres. */
+    height: 2.4,
+    heightAtSpeed: 0.25,
+    /** The camera looks at a point this high above the car and this far ahead of its centre. */
+    lookHeight: 1.2,
+    lookAhead: 3.0,
+    /** Vertical field of view as a share of the cockpit's, and the extra degrees at top speed. */
+    fovScale: 0.86,
+    fovAtSpeed: 7,
+    /** How quickly the camera swings round behind the car in a turn, per second (two stages). */
+    yawRate: 4.5,
+    /** Metres of extra distance per m/s² of acceleration (braking pulls it in), and the limit. */
+    accelGain: 0.09,
+    maxAccelShift: 0.9,
+    /** How quickly acceleration and the body's height are followed, per second. */
+    accelRate: 3,
+    heightRate: 6,
+    /** Orbit speed while C is held with A or D, in radians per second. */
+    orbitRate: 2.2,
+    /** How close to a wall the camera may come, and its nearest distance to the car, in metres. */
+    wallMargin: 0.4,
+    minDistance: 2.2,
+    /** How fast the camera backs out again once a building no longer blocks it, per second (it pulls in at once). */
+    backOutRate: 2.5,
+  },
+
   /** Headlights and horn. */
   lights: {
     /** Brightness of each headlight in candela while on. */
@@ -181,10 +216,42 @@ export const GameConfig = {
     blocksPerFrame: 2,
     /** Streets, sidewalks, trees and lamps reach this far around their anchor, in metres. */
     streetHalfExtent: 500,
-    /** Distance fog: starts at `fogNear` metres and hides everything past `fogFar`. */
-    fogNear: 80,
+    /** Distance fog (a light blue haze): starts at `fogNear` metres and hides everything past `fogFar`. */
+    fogNear: 100,
     fogFar: 340,
-    /** Sky and fog colour. */
-    skyColor: 0xa9c2d8,
+    /** Haze colour: the sky at the horizon and the fog, so far blocks fade into the sky. */
+    skyColor: 0xc6def0,
+  },
+
+  /** Sunny sky, sunlight, shadows and tone mapping (see src/world/Sky.ts and CityWorld). */
+  scene: {
+    /** Sky colour straight up (deep blue); it fades to `world.skyColor` at the horizon. */
+    skyZenith: 0x2c7fe0,
+    /** Night sky straight up and at the horizon (also the night fog). */
+    nightZenith: 0x03060f,
+    nightHorizon: 0x14213a,
+    /** Where the sun is: height above the horizon and compass turn from -Z towards -X, in radians. */
+    sunElevation: 0.5,
+    sunAzimuth: 0.75,
+    /** Sun colour and brightness (warm), and the sky fill: blue from above, warm bounce from below. */
+    sunColor: 0xfff0d6,
+    sunIntensity: 3.2,
+    skyLightColor: 0xb8dcff,
+    groundBounceColor: 0xb09a6a,
+    skyLightIntensity: 1.7,
+    /** Moonlight at night: dim and blue. */
+    moonColor: 0x9db4ff,
+    moonIntensity: 0.25,
+    nightSkyLightIntensity: 0.35,
+    /** ACES filmic tone mapping exposure. */
+    exposure: 1.05,
+    /** Real-time sun shadows around the car. Off saves one depth pass per frame. */
+    shadows: true,
+    /** Shadow map size in pixels, and half the side of the square it covers around the car, in metres. */
+    shadowMapSize: 2048,
+    shadowHalfExtent: 45,
+    /** Number of drifting clouds, and how fast they drift round the sky, in radians per second. */
+    cloudCount: 10,
+    cloudDrift: 0.004,
   },
 } as const;

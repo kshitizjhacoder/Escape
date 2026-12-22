@@ -88,10 +88,12 @@ export class TiltSteering {
     this.listening = true;
     window.addEventListener("deviceorientation", this.onOrientation);
     window.addEventListener("devicemotion", this.onMotion);
-    // Turning the phone between portrait and landscape: take the new pose as the centre.
-    const recentre = (): void => this.recentre();
-    screen.orientation?.addEventListener?.("change", recentre);
-    window.addEventListener("orientationchange", recentre);
+    // Turning the phone between portrait and landscape (or landscape to the other landscape):
+    // the old angle was measured against the old screen axes, so forget it and take the next
+    // reading as the centre.
+    const restart = (): void => this.forgetCentre();
+    screen.orientation?.addEventListener?.("change", restart);
+    window.addEventListener("orientationchange", restart);
   }
 
   /** Steering goes to `onSteer` only while active. Turning it on or off starts from straight. */
@@ -107,6 +109,12 @@ export class TiltSteering {
     this.steer = 0;
     this.lastAt = null;
     this.emit();
+  }
+
+  /** Forget the centre and the last angle; the next reading becomes straight ahead. */
+  private forgetCentre(): void {
+    this.angle = null;
+    this.recentre();
   }
 
   private readonly onOrientation = (event: DeviceOrientationEvent): void => {

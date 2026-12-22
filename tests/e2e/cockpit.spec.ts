@@ -27,7 +27,8 @@ async function openGame(page: Page): Promise<string[]> {
     if (msg.type() === "error") problems.push(`console: ${msg.text()}`);
   });
   page.on("pageerror", (err) => problems.push(`page error: ${err.message}`));
-  await page.goto("/");
+  // These tests check the cockpit, so open the game in the cockpit view (the default is third person).
+  await page.goto("/?view=cockpit");
   await expect(page.locator("#game canvas")).toHaveCount(1);
   // Skip the phone linking screen.
   await page.click("#start-keyboard");
@@ -117,7 +118,8 @@ test.describe("cockpit camera", () => {
   test("screenshot of the cockpit view while driving", async ({ page }, testInfo) => {
     await openGame(page);
     await page.keyboard.down("KeyW");
-    await page.waitForTimeout(1500);
+    // The engine cranks (about 0.9 s) before the car moves: wait until it is really driving.
+    await expect.poll(async () => (await snapshot(page)).speed, { timeout: 30_000 }).toBeGreaterThan(4);
     // Hold D briefly so the screenshot shows the wheel turned while the car is still on the road.
     await page.keyboard.down("KeyD");
     await page.waitForTimeout(150);

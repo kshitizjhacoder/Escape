@@ -230,6 +230,44 @@ body.is-driving {
   background: radial-gradient(circle at center, #172331, #10161d);
 }
 
+/* TILT steer bar: fills from the centre towards the side being steered. */
+.controls__meter {
+  position: absolute;
+  bottom: 32px;
+  left: 50%;
+  width: min(60%, 260px);
+  height: 8px;
+  transform: translateX(-50%);
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.08);
+  pointer-events: none;
+}
+
+.controls__meter[hidden] {
+  display: none;
+}
+
+.controls__meter::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: -3px;
+  width: 2px;
+  height: 14px;
+  margin-left: -1px;
+  background: #8fa2b4;
+}
+
+.controls__meter-fill {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 0;
+  border-radius: 4px;
+  background: #2e86de;
+}
+
 /* Short notes about tilt (needs https, not allowed, no sensor). */
 .controls__message {
   position: absolute;

@@ -19,6 +19,7 @@ const GAME_KEYS = new Set([
   "KeyQ",
   "KeyE",
   "KeyI",
+  "KeyV",
 ]);
 
 /**
@@ -70,6 +71,11 @@ export class InputManager {
   /** True once per press of I (ignition: engine on or off). */
   consumeIgnitionToggle(): boolean {
     return this.pressed.delete("KeyI");
+  }
+
+  /** True once per press of V (chase view or cockpit view). */
+  consumeViewToggle(): boolean {
+    return this.pressed.delete("KeyV");
   }
 
   /** True once per press of N (day or night). */

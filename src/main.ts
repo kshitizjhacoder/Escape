@@ -16,6 +16,9 @@ import { CarHealth, DAMAGE_THRESHOLD } from "./physics/AccidentImpact";
 import { RearViewMirrors } from "./vehicle/Mirrors";
 import { PlayerVehicle } from "./vehicle/PlayerVehicle";
 import { VehicleCamera } from "./vehicle/VehicleCamera";
+import { ChaseCamera } from "./vehicle/ChaseCamera";
+import { CarModel } from "./vehicle/CarModel";
+import { verticalFovFor } from "./core/CameraFov";
 import { mergeInputs, PhoneInput } from "./net/PhoneInput";
 import { PhoneLink } from "./net/PhoneLink";
 import { PairingScreen, type StartMode } from "./ui/PairingScreen";
@@ -43,6 +46,13 @@ function start(): void {
   const cockpit = new Cockpit(mirrors.texture);
   vehicle.object.add(cockpit.group);
   const headlights = new Headlights(vehicle.object);
+  // The car seen from outside (third-person view). It casts a real sun shadow; its soft
+  // contact-shadow decal must not.
+  const carModel = new CarModel();
+  vehicle.object.add(carModel.group);
+  view.castShadows(carModel.group);
+  const contactShadow = carModel.group.getObjectByName("car-shadow");
+  if (contactShadow) contactShadow.castShadow = false;
   const horn = new Horn();
   const carAudio = new CarAudio();
   const signal = new TurnSignal();
@@ -66,6 +76,27 @@ function start(): void {
   vehicleCamera.mountTo(vehicle.object);
   // The driver sees the world and the cockpit; the mirror camera sees only the world.
   view.camera.layers.enable(COCKPIT_LAYER);
+  const chaseCamera = new ChaseCamera(view.camera);
+
+  // View: third person behind the car (default) or the cockpit. V switches; ?view=cockpit starts
+  // in the cockpit. Third person hides the cockpit and skips the mirror pass; the cockpit view
+  // hides the exterior body (the headlights still work, they are lights on the car object).
+  let viewMode: "chase" | "cockpit" =
+    new URLSearchParams(window.location.search).get("view") === "cockpit" ? "cockpit" : "chase";
+  const applyView = (): void => {
+    const chase = viewMode === "chase";
+    cockpit.group.visible = !chase;
+    carModel.visible = chase;
+    if (chase) {
+      view.scene.add(view.camera);
+      chaseCamera.snap();
+    } else {
+      vehicleCamera.mountTo(vehicle.object);
+      view.camera.fov = verticalFovFor(view.camera.aspect);
+      view.camera.updateProjectionMatrix();
+    }
+  };
+  applyView();
 
   const input = new InputManager(window);
 
@@ -124,7 +155,9 @@ function start(): void {
       cameraX: cameraWorld.x,
       cameraY: cameraWorld.y,
       cameraZ: cameraWorld.z,
-      lookYaw: vehicleCamera.currentLookYaw,
+      lookYaw: viewMode === "cockpit" ? vehicleCamera.currentLookYaw : chaseCamera.currentOrbit,
+      view: viewMode,
+      carModelVisible: carModel.visible && carModel.group.parent === vehicle.object,
       mirrorFrames: mirrors.renderCount,
       started,
       phoneFresh: phoneInput.isFresh(performance.now()),
@@ -207,6 +240,11 @@ function start(): void {
 
     // Lights (L or the phone's LIGHTS button), night (N) and horn (H or the phone's HORN button).
     // Key presses are always read, so presses on the linking screen do nothing later.
+    const viewKey = input.consumeViewToggle();
+    if (started && viewKey) {
+      viewMode = viewMode === "chase" ? "cockpit" : "chase";
+      applyView();
+    }
     const lightsKey = input.consumeLightsToggle();
     const nightKey = input.consumeNightToggle();
     const phoneLightsPressed = buttons.lights && !phoneLightsHeld;
@@ -364,18 +402,45 @@ function start(): void {
       }
     }
 
-    vehicleCamera.update(
-      frameSeconds,
-      vehicle.currentState,
-      drive.steer,
-      started && input.isLookHeld(),
-      GameConfig.vehicle.maxForwardSpeed,
-    );
+    // The exterior: wheels spin and steer, pop-up lamps, brake, reverse and indicator lamps.
+    {
+      const v = vehicle.currentState.speed;
+      carModel.update(frameSeconds, {
+        speed: v,
+        steer: drive.steer,
+        braking: started && drive.brake > 0 && v > 0.2,
+        reversing: v < -0.1,
+        headlights: headlights.isOn,
+        signalLeft: signalLampOn && signal.state === "left",
+        signalRight: signalLampOn && signal.state === "right",
+      });
+    }
+
+    if (viewMode === "cockpit") {
+      vehicleCamera.update(
+        frameSeconds,
+        vehicle.currentState,
+        drive.steer,
+        started && input.isLookHeld(),
+        GameConfig.vehicle.maxForwardSpeed,
+      );
+    } else {
+      const s = vehicle.currentState;
+      chaseCamera.update(
+        frameSeconds,
+        s,
+        drive.steer,
+        started && input.isLookHeld(),
+        vehicle.currentPose.height,
+        world.collidersNear(s.x, s.z),
+      );
+    }
 
     // Keep the city around the car, then draw the mirrors (every few frames)
     // into their texture, then the driver's view.
     world.update(vehicle.currentState.x, vehicle.currentState.z);
-    mirrors.render(view.renderer, view.scene);
+    // The mirrors are only seen from the cockpit.
+    if (viewMode === "cockpit") mirrors.render(view.renderer, view.scene);
     view.render();
 
     fpsFrames += 1;

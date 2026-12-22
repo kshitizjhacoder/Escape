@@ -3,8 +3,9 @@ import { GameConfig } from "../core/GameConfig";
 
 /** Where the two headlamps sit on the car, in car-local metres (the car faces -Z). */
 export const HEADLAMP_POSITIONS: readonly [number, number, number][] = [
-  [-0.68, 0.72, -2.25],
-  [0.68, 0.72, -2.25],
+  // Just ahead of the pop-up lamps of the exterior model (CarModel), clear of the body.
+  [-0.58, 0.8, -2.08],
+  [0.58, 0.8, -2.08],
 ];
 
 /**

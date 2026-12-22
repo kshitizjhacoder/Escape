@@ -9,3 +9,5 @@ test-results/
 .DS_Store
 Thumbs.db
 *.md
+# Claude Code agent worktrees
+.claude/worktrees/

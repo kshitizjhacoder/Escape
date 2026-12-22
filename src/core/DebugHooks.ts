@@ -12,8 +12,12 @@ export interface DebugSnapshot {
   readonly cameraX: number;
   readonly cameraY: number;
   readonly cameraZ: number;
-  /** Current look-around angle in radians (positive is right). */
+  /** Current look-around angle in radians (positive is right); in the chase view, the orbit angle (C + A/D). */
   readonly lookYaw: number;
+  /** Which view is drawn: third person behind the car ("chase", the default) or the cockpit. */
+  readonly view: "chase" | "cockpit";
+  /** True while the car's exterior model is shown (chase view). */
+  readonly carModelVisible: boolean;
   /** How many times the mirror view has been drawn. Grows while the game runs. */
   readonly mirrorFrames: number;
   /** True once the player has started (the linking screen is hidden). */
