@@ -21,7 +21,8 @@ import { PhoneLink } from "./net/PhoneLink";
 import { PairingScreen, type StartMode } from "./ui/PairingScreen";
 import { NEUTRAL_INPUT, stepVehicle } from "./vehicle/VehiclePhysics";
 import { CityWorld } from "./world/CityWorld";
-import { type Ground, kerbBump } from "./world/Ground";
+import { type Ground } from "./world/Ground";
+import { Suspension } from "./vehicle/Suspension";
 import { TyreSound } from "./audio/TyreSound";
 import { resolveCollisions } from "./physics/Collision";
 
@@ -56,6 +57,10 @@ function start(): void {
   const fuelBar = document.getElementById("fuel-bar");
   const engineNotice = document.getElementById("engine-notice");
   const tyreSound = new TyreSound();
+  // Four-corner springs: the car rides up kerbs (front first, then rear) and tilts with one side up.
+  const suspension = new Suspension();
+  const heightAt = (x: number, z: number): number => world.heightAt(x, z);
+  suspension.reset(vehicle.currentState, heightAt);
   let ground: Ground = world.groundAt(vehicle.currentState.x, vehicle.currentState.z);
   const vehicleCamera = new VehicleCamera(view.camera);
   vehicleCamera.mountTo(vehicle.object);
@@ -171,6 +176,7 @@ function start(): void {
     if (started && reset) {
       // R puts the car back on the road, repaired, refuelled, with the engine running.
       vehicle.reset();
+      suspension.reset(vehicle.currentState, heightAt);
       health.reset();
       fuel.refill();
       ignition.reset(now);
@@ -249,23 +255,40 @@ function start(): void {
       if (result.hit) hits += 1;
       if (result.hit && !touching && result.what && result.impact >= DAMAGE_THRESHOLD) {
         crashes += 1;
-        carAudio.crash(result.what, Math.min(1, result.impact / 15));
+        // Two-part crash: the car's bodywork first, then the thing it hit (and its fall, if knocked down).
+        carAudio.crash(result.what, Math.min(1, result.impact / 15), {
+          part: result.part ?? undefined,
+          knockedDown: Boolean(result.knockedDown),
+        });
       }
       health.apply(result.damage);
       if (result.knockedDown) {
-        world.knockDown(result.knockedDown, Math.sin(before.heading), -Math.cos(before.heading));
+        // It falls away from the part of the car that hit it (a swinging tail throws it backwards).
+        const dx = result.point ? result.point.x - result.state.x : Math.sin(before.heading);
+        const dz = result.point ? result.point.z - result.state.z : -Math.cos(before.heading);
+        const len = Math.hypot(dx, dz) || 1;
+        world.knockDown(result.knockedDown, dx / len, dz / len);
       }
       touching = result.hit;
-      vehicle.setState(result.state);
-      // What the tyres are on (asphalt, paving, grass); a thump when crossing the kerb.
-      const nextGround = world.groundAt(result.state.x, result.state.z);
-      const bump = kerbBump(ground, nextGround, result.state.speed);
-      if (bump > 0) tyreSound.curbBump(bump);
-      ground = nextGround;
+      // Suspension: kerbs lift the car, a kerb hit at speed scrubs a little speed, and each axle
+      // crossing a step thumps (sound and a small camera judder).
+      const ride = suspension.step(result.state, GameConfig.physicsStep, heightAt);
+      const s = result.state.speed;
+      const after = ride.speedLoss > 0
+        ? { ...result.state, speed: Math.sign(s) * Math.max(0, Math.abs(s) - ride.speedLoss) }
+        : result.state;
+      vehicle.setState(after);
+      vehicle.setPose(ride);
+      if (ride.jolt > 0) {
+        tyreSound.curbBump(ride.jolt);
+        vehicleCamera.bump(ride.jolt);
+      }
+      // What the tyres are on (asphalt, paving, grass), for grip and tyre sound.
+      ground = world.groundAt(after.x, after.z);
       // Fuel burns with throttle and revs while the engine runs.
       fuel.burn(
         GameConfig.physicsStep,
-        tachFraction(result.state.speed, GameConfig.vehicle.maxForwardSpeed, drive.throttle),
+        tachFraction(after.speed, GameConfig.vehicle.maxForwardSpeed, drive.throttle),
         drive.throttle,
         ignition.running,
       );

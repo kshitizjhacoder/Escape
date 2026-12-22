@@ -185,6 +185,70 @@ test.describe("driving with the phone", () => {
     await expect(page.locator("#pairing")).toHaveAttribute("data-state", "waiting");
   });
 
+  test("TILT steers by turning the phone, CENTRE re-centres, and WHEEL still works", async ({ page, browser }, testInfo) => {
+    const phone = await startWithPhone(page, browser);
+    const phoneProblems = watchErrors(phone);
+    // No real sensor in the test browser, so the phone starts on WHEEL.
+    await expect(phone.locator("#mode-wheel")).toHaveAttribute("aria-pressed", "true");
+
+    await phone.click("#mode-tilt");
+    await expect(phone.locator("#mode-tilt")).toHaveAttribute("aria-pressed", "true");
+    await expect(phone.locator("#tilt-centre")).toBeVisible();
+
+    /**
+     * Send orientation readings for the phone held sideways, tipped back 30°, and turned
+     * `wheelDeg` clockwise (right) as the player sees it, for whichever landscape the page is in.
+     */
+    const tiltPhone = (wheelDeg: number): Promise<void> =>
+      phone.evaluate(async (wheel) => {
+        const rad = Math.PI / 180;
+        const a = (screen.orientation?.angle ?? 0) * rad;
+        const tip = 30 * rad;
+        const sr = -Math.sin(wheel * rad) * Math.cos(tip);
+        const su = Math.cos(wheel * rad) * Math.cos(tip);
+        const up = { x: sr * Math.cos(a) + su * Math.sin(a), y: -sr * Math.sin(a) + su * Math.cos(a), z: Math.sin(tip) };
+        const beta = Math.asin(up.y) / rad;
+        const gamma = Math.atan2(-up.x, up.z) / rad;
+        for (let i = 0; i < 12; i += 1) {
+          window.dispatchEvent(new DeviceOrientationEvent("deviceorientation", { alpha: 0, beta, gamma, absolute: false }));
+          await new Promise((r) => setTimeout(r, 20));
+        }
+      }, wheelDeg);
+
+    await tiltPhone(0); // calibrates straight ahead
+    await expect.poll(async () => (await snapshot(page)).driveSteer).toBe(0);
+    await tiltPhone(25);
+    await expect.poll(async () => (await snapshot(page)).driveSteer).toBeGreaterThan(0.4);
+    expect(await phone.locator("#steer-wheel").evaluate((el) => (el as SVGElement).style.transform)).toMatch(/rotate\(\d/);
+    const phonePath = testInfo.outputPath("phone-controls-tilt.png");
+    await phone.screenshot({ path: phonePath });
+    await testInfo.attach("phone-controls-tilt", { path: phonePath, contentType: "image/png" });
+
+    await tiltPhone(-25);
+    await expect.poll(async () => (await snapshot(page)).driveSteer).toBeLessThan(-0.4);
+    // CENTRE takes the current pose as straight ahead.
+    await phone.click("#tilt-centre");
+    await expect.poll(async () => (await snapshot(page)).driveSteer).toBe(0);
+    await tiltPhone(-25);
+    expect((await snapshot(page)).driveSteer).toBe(0);
+    expect(await phone.evaluate(() => localStorage.getItem("escape.steerMode"))).toBe("tilt");
+
+    // Back to WHEEL: dragging steers again and tilting no longer does.
+    await phone.click("#mode-wheel");
+    await expect(phone.locator("#tilt-centre")).toBeHidden();
+    expect(await phone.evaluate(() => localStorage.getItem("escape.steerMode"))).toBe("wheel");
+    await tiltPhone(10);
+    expect((await snapshot(page)).driveSteer).toBe(0);
+    const start = await touchDown(phone, "#steer-pad", 1);
+    const width = (await phone.locator("#steer-pad").boundingBox())!.width;
+    await touchMove(phone, "#steer-pad", 1, start.x + width * 0.2, start.y);
+    await expect.poll(async () => (await snapshot(page)).driveSteer).toBeGreaterThan(0.4);
+    await touchUp(phone, "#steer-pad", 1);
+    await expect.poll(async () => (await snapshot(page)).driveSteer).toBe(0);
+    expect(phoneProblems).toEqual([]);
+    await phone.context().close();
+  });
+
   test("switching away from the controller app releases every control", async ({ page, browser }) => {
     const phone = await startWithPhone(page, browser);
     await touchDown(phone, "#pedal-gas", 2);

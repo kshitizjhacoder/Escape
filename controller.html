@@ -38,10 +38,15 @@
       <div class="controls__bar">
         <span id="link-dot" class="controls__dot" aria-hidden="true"></span>
         <span id="link-text" class="controls__link">Connected</span>
+        <div class="controls__mode" role="group" aria-label="Steering mode">
+          <button id="mode-wheel" class="controls__mode-btn" type="button" aria-pressed="true">WHEEL</button>
+          <button id="mode-tilt" class="controls__mode-btn" type="button" aria-pressed="false">TILT</button>
+        </div>
+        <button id="tilt-centre" class="controls__small controls__small--centre" type="button" hidden>CENTRE</button>
         <button id="fullscreen" class="controls__small" type="button">Full screen</button>
       </div>
 
-      <div id="steer-pad" class="controls__steer" aria-label="Steering: drag left or right">
+      <div id="steer-pad" class="controls__steer" aria-label="Steering">
         <svg id="steer-wheel" class="controls__wheel" viewBox="-100 -100 200 200" aria-hidden="true">
           <circle r="86" fill="none" stroke="#2b333d" stroke-width="22" />
           <circle r="86" fill="none" stroke="#3b4652" stroke-width="4" />
@@ -50,7 +55,8 @@
           <rect x="-9" y="0" width="18" height="76" rx="9" fill="#2b333d" />
           <circle r="26" fill="#1c232b" stroke="#3b4652" stroke-width="3" />
         </svg>
-        <p class="controls__hint">Drag left / right to steer</p>
+        <p id="steer-hint" class="controls__hint">Drag left / right to steer</p>
+        <p id="steer-message" class="controls__message" role="status" hidden></p>
       </div>
 
       <div class="controls__pedals">

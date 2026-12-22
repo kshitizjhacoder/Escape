@@ -23,6 +23,35 @@ export interface VehicleState {
    * Missing means zero.
    */
   readonly slide?: number;
+  /**
+   * Turn rate in the last step, in rad/s (positive turns right). Collisions use it to work out
+   * how fast a corner of the body swings into something. Missing means zero.
+   */
+  readonly yawRate?: number;
+  /**
+   * The point the body turns about, in metres forward of the body centre (negative is behind).
+   * Gripping, a car turns about its rear axle, so the front sweeps wide and the rear overhang
+   * swings out a little; with the handbrake the locked rear slides and the car turns about the
+   * front axle, so the tail swings right out. `speed` and `slide` are the velocity of this
+   * point. Missing means the rear axle.
+   */
+  readonly pivot?: number;
+  /**
+   * Extra turn rate in rad/s from a knock (a corner hitting something), dying away as the tyres
+   * scrub it off. Missing means zero.
+   */
+  readonly spin?: number;
+}
+
+/** Where the rear axle is, in metres forward of the body centre (negative: behind it). */
+export function rearAxleOffset(): number {
+  const c = GameConfig.vehicle;
+  return -(c.bodyLength / 2 - c.rearOverhang);
+}
+
+/** Where the front axle is, in metres forward of the body centre. */
+export function frontAxleOffset(): number {
+  return rearAxleOffset() + GameConfig.vehicle.wheelbase;
 }
 
 export interface VehicleInput {
@@ -136,8 +165,22 @@ export function stepVehicle(
     const maxYawRate = (c.maxLateralAccel * g.cornering * gripScale) / Math.abs(v);
     yawRate = clamp(yawRate, -maxYawRate, maxYawRate);
   }
+  // A knock from a collision keeps the body turning for a moment, scrubbed off by the tyres.
+  const spinBefore = state.spin ?? 0;
+  yawRate += spinBefore;
+  let spin = spinBefore * Math.exp(-c.spinDamping * dt);
+  if (Math.abs(spin) < 1e-4) spin = 0;
   const turn = yawRate * dt;
   const heading = state.heading + turn;
+
+  // The point the body turns about: the rear axle while the tyres grip, moving smoothly to the
+  // front axle while the handbrake locks the rear (so the tail swings out).
+  const rearPivot = rearAxleOffset();
+  const pivotTarget = input.handbrake && v !== 0 ? frontAxleOffset() : rearPivot;
+  const pivotBefore = state.pivot ?? rearPivot;
+  const shift = c.pivotShiftRate * dt;
+  const pivot =
+    Math.abs(pivotTarget - pivotBefore) <= shift ? pivotTarget : pivotBefore + Math.sign(pivotTarget - pivotBefore) * shift;
 
   // Skid. The car's momentum does not turn with the body: after the body turns by `turn`,
   // part of the forward speed now points sideways (and part of the sideways speed forwards).
@@ -153,17 +196,24 @@ export function stepVehicle(
   if (Math.abs(forward) > Math.abs(next)) forward = next;
   if (Math.abs(forward) < 1e-9) forward = 0;
 
-  // Move using the average forward speed over the step, plus the slide.
+  // Move the pivot using the average forward speed over the step, plus the slide; the body
+  // centre then sits `pivot` metres behind it along the new heading. Driving straight the
+  // heading does not change, so this is the same as moving the centre.
   const distance = ((v + forward) / 2) * dt;
   const sideways = ((slideBefore + slide) / 2) * dt;
   const fx = Math.sin(heading);
   const fz = -Math.cos(heading);
+  const swingX = pivot * (Math.sin(state.heading) - fx);
+  const swingZ = pivot * (-Math.cos(state.heading) - fz);
   // The car's right is (cos h, sin h): heading 0 faces -Z, so its right is +X.
   return {
-    x: state.x + distance * fx + sideways * Math.cos(heading),
-    z: state.z + distance * fz + sideways * Math.sin(heading),
+    x: state.x + swingX + distance * fx + sideways * Math.cos(heading),
+    z: state.z + swingZ + distance * fz + sideways * Math.sin(heading),
     heading,
     speed: forward,
     slide,
+    yawRate,
+    pivot,
+    spin,
   };
 }

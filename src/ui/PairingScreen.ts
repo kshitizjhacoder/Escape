@@ -80,8 +80,16 @@ export class PairingScreen {
       "Keyboard: W / S or arrow keys to drive · A / D to steer · Space handbrake · hold C to look around · Q / E turn signals · I engine · H horn · L lights · N night · R reset · Enter to start",
     );
 
+    const tiltNote = element(
+      "p",
+      { id: "pairing-tilt", class: "pairing__keys" },
+      window.location.protocol === "https:"
+        ? "Phone steering: TILT (turn the phone like a wheel; tap CENTRE to set straight) or WHEEL (drag). Switch on the phone."
+        : "Phone steering: WHEEL (drag) works now. To steer by tilting the phone, run npm run dev:https and open the https address (accept the certificate warning once).",
+    );
+
     this.notice.hidden = true;
-    panel.append(title, tagline, this.notice, body, this.status, actions, keys);
+    panel.append(title, tagline, this.notice, body, this.status, actions, keys, tiltNote);
     this.root.append(panel);
     parent.append(this.root);
 

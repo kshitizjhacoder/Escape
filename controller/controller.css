@@ -178,6 +178,37 @@ body.is-driving {
   color: #cfd9e2;
 }
 
+/* Steering mode switch: WHEEL (drag) or TILT (turn the phone). */
+.controls__mode {
+  display: flex;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  overflow: hidden;
+}
+
+.controls__mode-btn {
+  font: inherit;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  padding: 6px 10px;
+  border: none;
+  background: rgba(255, 255, 255, 0.04);
+  color: #8fa2b4;
+}
+
+.controls__mode-btn[aria-pressed="true"] {
+  background: #2e86de;
+  color: #fff;
+}
+
+.controls__small--centre {
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  border-color: #2e86de;
+  color: #9fd3ff;
+}
+
 .controls__steer {
   grid-area: steer;
   position: relative;
@@ -191,6 +222,29 @@ body.is-driving {
 
 .controls__steer.is-active {
   border-color: rgba(46, 134, 222, 0.6);
+}
+
+/* TILT: the area only shows the steering; a faint blue frame says the sensors drive it. */
+.controls__steer.is-tilt {
+  border-color: rgba(46, 134, 222, 0.35);
+  background: radial-gradient(circle at center, #172331, #10161d);
+}
+
+/* Short notes about tilt (needs https, not allowed, no sensor). */
+.controls__message {
+  position: absolute;
+  top: 8px;
+  left: 10px;
+  right: 10px;
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(231, 76, 60, 0.18);
+  color: #ffc2b9;
+  font-size: 13px;
+  line-height: 1.35;
+  text-align: center;
+  pointer-events: none;
 }
 
 .controls__wheel {

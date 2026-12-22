@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { GameConfig } from "../../src/core/GameConfig";
 import {
   CarHealth,
   DAMAGE_THRESHOLD,
@@ -131,7 +132,8 @@ describe("crashing in the world", () => {
     const wall: Collider = { kind: "box", minX: -20, maxX: 20, minZ: -16, maxZ: -12 };
     const { state, crashes } = driveInto([wall], 3);
     expect(crashes).toBe(1);
-    expect(state.z - 2.2).toBeGreaterThan(-12.01);
+    // The front bumper (half the body length ahead of the centre) stays at the wall.
+    expect(state.z - GameConfig.vehicle.bodyLength / 2).toBeGreaterThan(-12.01);
   });
 });
 

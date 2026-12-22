@@ -2,7 +2,8 @@ import * as THREE from "three";
 import { describe, expect, it } from "vitest";
 import { GameConfig } from "../../src/core/GameConfig";
 import {
-  bodyCircles,
+  bodyContact,
+  bodyCorners,
   type Collider,
   circleContact,
   resolveCollisions,
@@ -21,7 +22,7 @@ const FULL_THROTTLE = { ...NEUTRAL_INPUT, throttle: 1 };
 const WALL_AHEAD: Collider = { kind: "box", minX: -10, maxX: 10, minZ: -22, maxZ: -20 };
 
 function overlapsAnything(state: VehicleState, colliders: readonly Collider[]): boolean {
-  return bodyCircles(state).some((c) => colliders.some((k) => circleContact(c.x, c.z, c.r - 1e-3, k) !== null));
+  return colliders.some((k) => bodyContact(state, k, 1e-3) !== null);
 }
 
 function drive(state: VehicleState, colliders: readonly Collider[], seconds: number, input = FULL_THROTTLE) {
@@ -69,21 +70,64 @@ describe("contact tests", () => {
     expect(c?.depth).toBeCloseTo(0.2, 9);
   });
 
-  it("covers the car's body, front to back, with three circles", () => {
-    const circles = bodyCircles(REST_STATE);
-    expect(circles).toHaveLength(3);
+  it("is a 4 m car: the body is a 4.0 m by 1.9 m rectangle", () => {
     const { bodyLength, bodyWidth } = GameConfig.vehicle;
-    const front = Math.min(...circles.map((c) => c.z - c.r));
-    const back = Math.max(...circles.map((c) => c.z + c.r));
-    expect(back - front).toBeCloseTo(bodyLength, 9);
-    expect(circles[0]?.r).toBeCloseTo(bodyWidth / 2, 9);
+    expect(bodyLength).toBe(4);
+    const corners = bodyCorners(REST_STATE);
+    expect(corners).toHaveLength(4);
+    const xs = corners.map((c) => c.x);
+    const zs = corners.map((c) => c.z);
+    expect(Math.max(...zs) - Math.min(...zs)).toBeCloseTo(bodyLength, 9);
+    expect(Math.max(...xs) - Math.min(...xs)).toBeCloseTo(bodyWidth, 9);
+    // Turned 90° right, the length lies along X.
+    const turned = bodyCorners({ ...REST_STATE, heading: Math.PI / 2 });
+    expect(Math.max(...turned.map((c) => c.x)) - Math.min(...turned.map((c) => c.x))).toBeCloseTo(bodyLength, 9);
+  });
+
+  it("covers the corners of the body, not only its middle (thin posts at each corner touch)", () => {
+    const { bodyLength, bodyWidth } = GameConfig.vehicle;
+    const L = bodyLength / 2;
+    const W = bodyWidth / 2;
+    for (const [a, s] of [
+      [1, 1],
+      [1, -1],
+      [-1, 1],
+      [-1, -1],
+    ] as const) {
+      // Heading 0: forward is -Z, right is +X. A 5 cm post 3 cm inside each corner, then 3 cm outside it.
+      const inside: Collider = { kind: "circle", x: s * (W - 0.08), z: -a * (L - 0.08), r: 0.05 };
+      const outside: Collider = { kind: "circle", x: s * (W + 0.08), z: -a * (L + 0.08), r: 0.05 };
+      expect(bodyContact(REST_STATE, inside), `${a},${s}`).not.toBeNull();
+      expect(bodyContact(REST_STATE, outside), `${a},${s}`).toBeNull();
+      // A building corner poking 5 cm into each corner of the car.
+      const box: Collider = {
+        kind: "box",
+        minX: s > 0 ? W - 0.05 : -W - 3,
+        maxX: s > 0 ? W + 3 : -W + 0.05,
+        minZ: a > 0 ? -L - 3 : L - 0.05,
+        maxZ: a > 0 ? -L + 0.05 : L + 3,
+      };
+      const c = bodyContact(REST_STATE, box);
+      expect(c?.depth, `${a},${s}`).toBeCloseTo(0.05, 6);
+    }
+  });
+
+  it("finds a box poking into a turned body (separating-axis test on the car's own axes)", () => {
+    // Car turned 45°: its front-right corner reaches out along +X; a wall just inside that reach.
+    const s: VehicleState = { ...REST_STATE, heading: Math.PI / 4 };
+    const reach = Math.max(...bodyCorners(s).map((c) => c.x));
+    const wall: Collider = { kind: "box", minX: reach - 0.1, maxX: reach + 5, minZ: -20, maxZ: 20 };
+    const c = bodyContact(s, wall);
+    expect(c?.nx).toBeCloseTo(-1, 9);
+    expect(c?.depth).toBeCloseTo(0.1, 9);
+    expect(bodyContact({ ...s, x: -0.2 }, wall)).toBeNull();
   });
 });
 
 describe("hitting things", () => {
   it("does nothing when nothing is touched", () => {
     const s = { ...REST_STATE, speed: 10 };
-    const none = { state: s, hit: false, impact: 0, damage: 0, what: null, knockedDown: null };
+    const none = { state: s, hit: false, impact: 0, damage: 0, what: null, knockedDown: null, part: null, point: null };
     expect(resolveCollisions(s, [WALL_AHEAD])).toEqual(none);
     expect(resolveCollisions(s, [])).toEqual(none);
   });
@@ -98,10 +142,16 @@ describe("hitting things", () => {
   });
 
   it("stops dead on a head-on hit into a building, and takes damage", () => {
-    const touching: VehicleState = { ...REST_STATE, z: WALL_AHEAD.kind === "box" ? WALL_AHEAD.maxZ + 2.1 : 0, speed: 20 };
+    // The front bumper 10 cm into the wall.
+    const into = WALL_AHEAD.kind === "box" ? WALL_AHEAD.maxZ + GameConfig.vehicle.bodyLength / 2 - 0.1 : 0;
+    const touching: VehicleState = { ...REST_STATE, z: into, speed: 20 };
     const r = resolveCollisions(touching, [WALL_AHEAD]);
     expect(r.hit).toBe(true);
     expect(r.what).toBe("building");
+    expect(r.part).toBe("front");
+    // Square on: touched mid-bumper, and the car is not turned by it.
+    expect(r.point?.x).toBeCloseTo(0, 6);
+    expect(r.state.heading).toBeCloseTo(0, 9);
     expect(r.state.speed).toBe(0);
     expect(r.impact).toBeGreaterThan(15);
     expect(r.damage).toBeGreaterThan(40);
@@ -122,6 +172,31 @@ describe("hitting things", () => {
     const { state, worstOverlap } = drive(REST_STATE, [behind], 4, { ...NEUTRAL_INPUT, brake: 1 });
     expect(worstOverlap).toBe(false);
     expect(state.z + GameConfig.vehicle.bodyLength / 2).toBeLessThan(3.01);
+  });
+
+  it("reports a reversing hit as a rear hit, and stops the car", () => {
+    const behind: Collider = { kind: "box", minX: -5, maxX: 5, minZ: 3, maxZ: 5 };
+    let s: VehicleState = REST_STATE;
+    let first: ReturnType<typeof resolveCollisions> | null = null;
+    for (let i = 0; i < 240 && !first; i += 1) {
+      const r = resolveCollisions(stepVehicle(s, { ...NEUTRAL_INPUT, brake: 1 }, DT), [behind]);
+      if (r.hit) first = r;
+      s = r.state;
+    }
+    expect(first?.part).toBe("rear");
+    expect(first?.point?.z).toBeCloseTo(3, 1);
+    expect(first?.state.speed).toBe(0);
+  });
+
+  it("reports which side was hit", () => {
+    const post = (x: number, z: number): Collider => ({ kind: "circle", x, z, r: 0.2, what: "pole" });
+    // Heading 0: the car's right is +X. Posts touching the middle of each side, and each end.
+    expect(resolveCollisions(REST_STATE, [post(1.1, 0)]).part).toBe("right");
+    expect(resolveCollisions(REST_STATE, [post(-1.1, 0)]).part).toBe("left");
+    expect(resolveCollisions(REST_STATE, [post(0, -2.1)]).part).toBe("front");
+    expect(resolveCollisions(REST_STATE, [post(0, 2.1)]).part).toBe("rear");
+    // A rear corner counts as the rear.
+    expect(resolveCollisions(REST_STATE, [post(-1.1, 2.0)]).part).toBe("rear");
   });
 
   it("stops at a lamp post and a tree trunk", () => {

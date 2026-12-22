@@ -54,7 +54,19 @@ export const GameConfig = {
     /** How much speed reduces the steering angle. Higher means less steering at speed. */
     steerSpeedFalloff: 0.03,
     /** Distance between front and rear axles in metres. */
-    wheelbase: 2.6,
+    wheelbase: 2.5,
+    /**
+     * Body behind the rear axle, in metres. With a 4.0 m body and 2.5 m wheelbase the front
+     * overhang is 0.85 m. The rear axle is the point the car turns about while gripping.
+     */
+    rearOverhang: 0.65,
+    /**
+     * How fast the turning point moves between the rear axle (gripping) and the front axle
+     * (handbrake: rear locked, tail swings out), in metres per second.
+     */
+    pivotShiftRate: 6,
+    /** How quickly the tyres scrub off a spin from a knock, per second. */
+    spinDamping: 3,
     /** Extra yaw multiplier while the handbrake is held, for drift feel. */
     handbrakeYawBoost: 1.8,
     /**
@@ -62,8 +74,8 @@ export const GameConfig = {
      * Caps the turn rate at speed so steering is not twitchy. The handbrake may exceed it by handbrakeYawBoost.
      */
     maxLateralAccel: 9,
-    /** Body size seen from above, in metres (for collisions). */
-    bodyLength: 4.4,
+    /** Body size seen from above, in metres (for collisions: a rectangle, corners included). */
+    bodyLength: 4.0,
     bodyWidth: 1.9,
     /** Speed below which the car is treated as stopped, in m/s. */
     stopSpeedEpsilon: 0.05,

@@ -22,17 +22,18 @@ interface Harness {
 const open: WebSocket[] = [];
 let harness: Harness | null = null;
 
-async function start(): Promise<Harness> {
+async function start(secure = false): Promise<Harness> {
   const http = createServer((_req, res) => res.end("ok"));
   await new Promise<void>((resolve) => http.listen(0, "127.0.0.1", resolve));
   const port = (http.address() as AddressInfo).port;
   const link = attachPairingServer(http, {
     lan: LOOPBACK,
     port,
+    secure,
     clientAddress: (request: IncomingMessage) =>
       (request.headers["x-test-from"] as string | undefined) ?? normalizeAddress(request.socket.remoteAddress),
   });
-  harness = { http, link, port, origin: `http://127.0.0.1:${port}` };
+  harness = { http, link, port, origin: `${secure ? "https" : "http"}://127.0.0.1:${port}` };
   return harness;
 }
 
@@ -140,6 +141,17 @@ describe("phone-link server", () => {
     expect(pairing.address).toBe(`http://127.0.0.1:${h.port}/`);
     expect(pairing.controllerUrl).toBe(`http://127.0.0.1:${h.port}/controller.html?code=${pairing.code as string}`);
     expect(pairing.expiresAt as number).toBeGreaterThan(pairing.serverTime as number);
+  });
+
+  it("uses https in the address, QR link and allowed Origin when the game is served over https", async () => {
+    const h = await start(true);
+    expect(h.link.baseAddress).toBe(`https://127.0.0.1:${h.port}/`);
+    const host = await connect(h, "host");
+    const pairing = await host.next("pairing");
+    expect(pairing.address).toBe(`https://127.0.0.1:${h.port}/`);
+    expect(pairing.controllerUrl).toBe(`https://127.0.0.1:${h.port}/controller.html?code=${pairing.code as string}`);
+    // The plain-http origin is a different page now, so it is refused.
+    expect(await refusedStatus(h, "controller", { origin: `http://127.0.0.1:${h.port}` })).toBe(403);
   });
 
   it("pairs a phone with the code and tells the game page", async () => {

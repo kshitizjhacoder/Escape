@@ -3,11 +3,13 @@ import "./controller.css";
 import { InputSender } from "./controls";
 import { codeFromUrl, type ControllerView, parseServerToController, viewAfter } from "./pairingClient";
 import { PhonePeer } from "./PhonePeer";
-import { TouchControls } from "./TouchControls";
+import { TiltSteering } from "./TiltSteering";
+import { type SteerMode, TouchControls } from "./TouchControls";
 
 /**
  * Phone controller page: pairs with the game, then shows the driving controls
- * (drag-to-steer wheel, gas, brake, handbrake) and sends them to the game.
+ * (steering by tilting the phone or dragging the wheel, gas, brake, handbrake) and sends
+ * them to the game.
  */
 
 function byId<T extends Element>(id: string): T {
@@ -24,6 +26,11 @@ const retry = byId<HTMLButtonElement>("retry");
 const controlsPanel = byId<HTMLElement>("controls");
 const linkText = byId<HTMLElement>("link-text");
 const fullscreen = byId<HTMLButtonElement>("fullscreen");
+const modeWheel = byId<HTMLButtonElement>("mode-wheel");
+const modeTilt = byId<HTMLButtonElement>("mode-tilt");
+const tiltCentre = byId<HTMLButtonElement>("tilt-centre");
+const steerHint = byId<HTMLElement>("steer-hint");
+const steerMessage = byId<HTMLElement>("steer-message");
 
 let socket: WebSocket | null = null;
 let view: ControllerView = { kind: "connecting" };
@@ -81,9 +88,123 @@ const touch = new TouchControls(
   (state) => sender.update(state),
 );
 
+// ------------------------------------------------------------------ steering mode (WHEEL / TILT)
+
+const STEER_MODE_KEY = "escape.steerMode";
+/** How long to wait for the first tilt reading after TILT is chosen before giving up. */
+const TILT_WAIT_MS = 2500;
+const TILT_HTTPS_MESSAGE = "Tilt needs the https mode: run npm run dev:https on the computer and open the https address.";
+
+function storedSteerMode(): SteerMode | null {
+  try {
+    const value = window.localStorage.getItem(STEER_MODE_KEY);
+    return value === "wheel" || value === "tilt" ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+function storeSteerMode(mode: SteerMode): void {
+  try {
+    window.localStorage.setItem(STEER_MODE_KEY, mode);
+  } catch {
+    // Private mode without storage: the choice lasts until the page is closed.
+  }
+}
+
+function showSteerMessage(text: string | null): void {
+  steerMessage.textContent = text ?? "";
+  steerMessage.hidden = text === null;
+}
+
+/**
+ * Tilt is the default when the phone reports tilt readings without asking (Android on https),
+ * unless the player chose WHEEL before. On iOS a tap on TILT is needed to allow the sensors.
+ */
+let autoTilt = storedSteerMode() !== "wheel" && TiltSteering.support() === "ok";
+let tiltWait: number | null = null;
+
+const tilt = new TiltSteering(
+  (steering) => touch.setTiltSteering(steering),
+  () => {
+    if (tiltWait !== null) {
+      window.clearTimeout(tiltWait);
+      tiltWait = null;
+    }
+    if (autoTilt && touch.steerMode === "wheel") {
+      autoTilt = false;
+      applySteerMode("tilt");
+      tilt.recentre();
+    }
+  },
+);
+
+function applySteerMode(mode: SteerMode): void {
+  touch.setSteerMode(mode);
+  tilt.setActive(mode === "tilt");
+  modeWheel.setAttribute("aria-pressed", String(mode === "wheel"));
+  modeTilt.setAttribute("aria-pressed", String(mode === "tilt"));
+  tiltCentre.hidden = mode !== "tilt";
+  steerHint.textContent = mode === "tilt" ? "Turn the phone like a wheel · CENTRE sets straight" : "Drag left / right to steer";
+  controlsPanel.dataset.steer = mode;
+}
+
+function useWheel(message: string | null): void {
+  if (tiltWait !== null) window.clearTimeout(tiltWait);
+  tiltWait = null;
+  applySteerMode("wheel");
+  showSteerMessage(message);
+}
+
+/** TILT tapped: check the sensors can work here, ask for them (iOS), then steer by tilt. */
+function chooseTilt(): void {
+  autoTilt = false;
+  const support = TiltSteering.support();
+  if (support !== "ok") {
+    useWheel(support === "insecure" ? TILT_HTTPS_MESSAGE : "This browser has no tilt sensor. Using the wheel.");
+    return;
+  }
+  // Ask straight away, inside the tap (iOS refuses the request after an await).
+  void tilt.requestPermission().then((allowed) => {
+    if (!allowed) {
+      useWheel("Tilt was not allowed. Close and reopen the page, then tap TILT and choose Allow.");
+      return;
+    }
+    tilt.listen();
+    storeSteerMode("tilt");
+    showSteerMessage(null);
+    applySteerMode("tilt");
+    tilt.recentre();
+    if (!tilt.hasReading && tiltWait === null) {
+      tiltWait = window.setTimeout(() => {
+        tiltWait = null;
+        if (!tilt.hasReading) useWheel("No tilt readings from this phone. Using the wheel.");
+      }, TILT_WAIT_MS);
+    }
+  });
+}
+
+modeTilt.addEventListener("click", chooseTilt);
+modeWheel.addEventListener("click", () => {
+  autoTilt = false;
+  storeSteerMode("wheel");
+  useWheel(null);
+});
+tiltCentre.addEventListener("click", () => {
+  tilt.recentre();
+  if ("vibrate" in navigator) navigator.vibrate(20);
+});
+
+applySteerMode("wheel");
+// Android and desktop browsers give readings without asking: listen now, and switch to tilt on
+// the first real reading. iOS must ask first (on a tap), so it waits for TILT or Connect.
+if (autoTilt && !TiltSteering.needsPermission()) tilt.listen();
+
 /** Start or stop sending controls. Sending runs only while paired. */
 function setDriving(on: boolean): void {
   touch.setEnabled(on);
+  // Whatever pose the phone is in when the controls appear is straight ahead.
+  if (on && touch.steerMode === "tilt") tilt.recentre();
   controlsPanel.hidden = !on;
   root.hidden = on;
   document.body.classList.toggle("is-driving", on);
@@ -184,6 +305,12 @@ function connect(): void {
 
 form.addEventListener("submit", (event) => {
   event.preventDefault();
+  // On iOS the tap on Connect can also allow the tilt sensors, so tilt is ready when paired.
+  if (autoTilt && TiltSteering.needsPermission()) {
+    void tilt.requestPermission().then((allowed) => {
+      if (allowed) tilt.listen();
+    });
+  }
   const code = input.value.trim();
   if (!/^\d{6}$/.test(code)) {
     show({ kind: "enter-code", message: "The code has 6 digits. Check the game screen." });
@@ -220,6 +347,7 @@ fullscreen.addEventListener("click", () => {
 if (import.meta.env.DEV) {
   (window as unknown as { __ESCAPE_PHONE__: unknown }).__ESCAPE_PHONE__ = {
     transport: () => (peer.isOpen ? "webrtc" : "websocket"),
+    steerMode: () => touch.steerMode,
     closeDirectLink: () => peer.close(),
   };
 }

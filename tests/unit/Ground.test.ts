@@ -5,10 +5,12 @@ import { SPAWN_STATE } from "../../src/vehicle/PlayerVehicle";
 import {
   BLOCK,
   blockCentre,
+  CURB_HEIGHT,
   FEATURED_PARKS,
   footprintOf,
   isOnRoad,
   isPark,
+  LOT_GROUND,
   LOT_HALF,
   planBlock,
   ROAD_HALF_WIDTH,
@@ -21,11 +23,14 @@ import type { GeometryBuilder, Surface } from "../../src/world/GeometryBuilder";
 import {
   type Ground,
   groundAt,
+  heightAt,
   isGreen,
   isGreenBlock,
   kerbBump,
   PARK_PATH_HALF,
+  PARK_PATH_RISE,
   VERGE_END,
+  VERGE_HEIGHT,
   VERGE_INNER,
   VERGE_OUTER,
 } from "../../src/world/Ground";
@@ -205,6 +210,110 @@ describe("grass texture", () => {
       }
     }
     expect(Math.max(...values) - Math.min(...values)).toBeGreaterThan(30);
+  });
+});
+
+/** Height of the highest level ground triangle (below 0.5 m) over block-local (x, z), or null. */
+function topGroundHeight(b: GeometryBuilder, x: number, z: number): number | null {
+  let bestY: number | null = null;
+  for (const s of ["plain", "grass"] as const) {
+    const p = b.positions(s);
+    const n = b.normals(s);
+    for (let i = 0; i < p.length; i += 9) {
+      if ((n[i + 1] as number) < 0.99) continue;
+      const y = p[i + 1] as number;
+      if (y > 0.5 || (bestY !== null && y <= bestY)) continue;
+      const [ax, az, bx, bz, cx, cz] = [p[i], p[i + 2], p[i + 3], p[i + 5], p[i + 6], p[i + 8]] as number[];
+      const d = (bz! - cz!) * (ax! - cx!) + (cx! - bx!) * (az! - cz!);
+      const u = ((bz! - cz!) * (x - cx!) + (cx! - bx!) * (z - cz!)) / d;
+      const v = ((cz! - az!) * (x - cx!) + (ax! - cx!) * (z - cz!)) / d;
+      if (u < -1e-9 || v < -1e-9 || u + v > 1 + 1e-9) continue;
+      bestY = y;
+    }
+  }
+  return bestY;
+}
+
+describe("heightAt", () => {
+  const height = (block: readonly [number, number], lx: number, lz: number): number => {
+    const c = blockCentre(block[0], block[1]);
+    return heightAt(SEED, c.x + lx, c.z + lz);
+  };
+
+  it("is 0 exactly where the ground is asphalt, and raised everywhere else", () => {
+    expect(heightAt(SEED, SPAWN_STATE.x, SPAWN_STATE.z)).toBe(0);
+    for (let i = 0; i < 600; i += 1) {
+      const x = Math.sin(i * 12.9898) * 900;
+      const z = Math.cos(i * 78.233) * 900;
+      const h = heightAt(SEED, x, z);
+      if (groundAt(SEED, x, z) === "asphalt") expect(h).toBe(0);
+      else expect(h).toBeGreaterThanOrEqual(LOT_GROUND);
+    }
+  });
+
+  it("steps up by the kerb height at the road's edge", () => {
+    expect(heightAt(SEED, -ROAD_HALF_WIDTH + 0.01, 10)).toBe(0);
+    expect(heightAt(SEED, -ROAD_HALF_WIDTH - 0.01, 10)).toBe(CURB_HEIGHT);
+    expect(heightAt(SEED, ROAD_HALF_WIDTH + 0.01, 10)).toBe(CURB_HEIGHT);
+  });
+
+  it("follows the sidewalk, verge, lot and park path heights", () => {
+    const g = greenBlock!;
+    const middle = (VERGE_INNER + VERGE_OUTER) / 2;
+    expect(height(g, LOT_HALF + VERGE_INNER / 2, 0)).toBe(CURB_HEIGHT);
+    expect(height(g, LOT_HALF + middle, 0)).toBeCloseTo(CURB_HEIGHT + VERGE_HEIGHT, 9);
+    expect(height(g, 0, 0)).toBe(LOT_GROUND);
+    expect(height(greyBlock!, LOT_HALF + 2, 0)).toBe(CURB_HEIGHT);
+    expect(height(greyBlock!, 10, 10)).toBe(LOT_GROUND);
+    const park = FEATURED_PARKS[0]!;
+    expect(height(park, 0, 25)).toBeCloseTo(LOT_GROUND + PARK_PATH_RISE, 9);
+    expect(height(park, 20, 20)).toBe(LOT_GROUND);
+  });
+
+  it("matches the heights drawn in the blocks", () => {
+    const blocks = [greenBlock!, greyBlock!, ...FEATURED_PARKS];
+    for (const [bi, bj] of blocks) {
+      const plan = planBlock(SEED, bi, bj);
+      const furniture = placeFurniture(SEED, plan);
+      const b = buildBlockGeometry(plan, furniture);
+      const c = blockCentre(bi, bj);
+      const footprints = plan.lots.map(footprintOf);
+      let checked = 0;
+      for (let lx = -BLOCK / 2 + 0.37; lx < BLOCK / 2; lx += 2.9) {
+        for (let lz = -BLOCK / 2 + 0.61; lz < BLOCK / 2; lz += 2.9) {
+          if (footprints.some((r) => lx > r.minX - 0.5 && lx < r.maxX + 0.5 && lz > r.minZ - 0.5 && lz < r.maxZ + 0.5)) continue;
+          if (furniture.some((f) => Math.hypot(f.spot.x - c.x - lx, f.spot.z - c.z - lz) < 1.5)) continue;
+          const h = heightAt(SEED, c.x + lx, c.z + lz);
+          const drawn = topGroundHeight(b, lx, lz);
+          const where = `block ${bi},${bj} at ${lx.toFixed(2)}, ${lz.toFixed(2)}`;
+          const inLot = Math.abs(lx) <= LOT_HALF && Math.abs(lz) <= LOT_HALF;
+          if (inLot || groundAt(SEED, c.x + lx, c.z + lz) === "grass") {
+            // Lots, lawns, paths and verges are drawn by the block itself.
+            expect(drawn, where).not.toBeNull();
+            expect(h, where).toBeCloseTo(drawn!, 6);
+          } else if (isOnRoad(c.x + lx, c.z + lz)) {
+            expect(h, where).toBe(0);
+          } else {
+            // The paved sidewalk ring is the shared street slab, CURB_HEIGHT tall.
+            expect(h, where).toBe(CURB_HEIGHT);
+          }
+          checked += 1;
+        }
+      }
+      expect(checked).toBeGreaterThan(200);
+    }
+  });
+
+  it("is what CityWorld.heightAt answers", () => {
+    const world = new CityWorld(new THREE.Scene());
+    for (const [x, z] of [
+      [-1.75, 0],
+      [-7, 12],
+      [-60, -280],
+      [130, 40],
+    ] as const) {
+      expect(world.heightAt(x, z)).toBe(heightAt(SEED, x, z));
+    }
   });
 });
 

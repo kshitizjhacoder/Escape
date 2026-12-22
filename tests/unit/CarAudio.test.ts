@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CarAudio, crashRecipe, engineVoice, screechFor } from "../../src/vehicle/CarAudio";
+import { CarAudio, engineVoice, screechFor } from "../../src/vehicle/CarAudio";
 
 const at = (gear: string, rpmFraction = 0.5, throttle = 1, damage?: number) =>
   engineVoice(damage === undefined ? { gear, rpmFraction, throttle } : { gear, rpmFraction, throttle, damage });
@@ -87,77 +87,13 @@ describe("screechFor", () => {
   });
 });
 
-describe("crashRecipe", () => {
-  it("a building is louder and longer than a lamp post at the same strength", () => {
-    for (const s of [0.2, 0.6, 1]) {
-      expect(crashRecipe("building", s).volume).toBeGreaterThan(crashRecipe("pole", s).volume);
-      expect(crashRecipe("building", s).duration).toBeGreaterThan(crashRecipe("pole", s).duration);
-    }
-  });
-
-  it("a harder hit is louder and longer", () => {
-    for (const what of ["building", "car", "tree", "pole"] as const) {
-      expect(crashRecipe(what, 1).volume).toBeGreaterThan(crashRecipe(what, 0.3).volume);
-      expect(crashRecipe(what, 1).duration).toBeGreaterThan(crashRecipe(what, 0.3).duration);
-    }
-  });
-
-  it("a building or car gives a low thump, crunching metal and a rattle", () => {
-    for (const what of ["building", "car"] as const) {
-      const r = crashRecipe(what, 1);
-      expect(r.thump.fromHz).toBeGreaterThan(r.thump.toHz);
-      expect(r.thump.toHz).toBeLessThan(50);
-      expect(r.crunch?.filter).toBe("bandpass");
-      expect(r.crunch?.hz).toBeGreaterThanOrEqual(1500);
-      expect(r.crunch?.hz).toBeLessThanOrEqual(3000);
-      expect(r.crunch?.jagged).toBe(true);
-      expect(r.crunch?.startsAt.length).toBeGreaterThan(1);
-      expect(r.rattle?.filter).toBe("highpass");
-      expect(r.partials).toHaveLength(0);
-    }
-    expect(crashRecipe("building", 0).crunch?.startsAt).toHaveLength(1);
-  });
-
-  it("a tree gives a wooden thud and knock, and a crack and rustle only when hit hard", () => {
-    const hard = crashRecipe("tree", 1);
-    expect(hard.thump.fromHz).toBeCloseTo(120);
-    expect(hard.knock?.filter).toBe("lowpass");
-    expect(hard.knock?.seconds).toBeLessThan(0.15);
-    expect(hard.crack).not.toBeNull();
-    expect(hard.rustle?.filter).toBe("highpass");
-    expect(hard.crunch).toBeNull();
-    expect(hard.partials).toHaveLength(0);
-    const soft = crashRecipe("tree", 0.2);
-    expect(soft.knock).not.toBeNull();
-    expect(soft.crack).toBeNull();
-    expect(soft.rustle).toBeNull();
-  });
-
-  it("a lamp post rings with inharmonic metal partials, the high ones dying first", () => {
-    const r = crashRecipe("pole", 1);
-    expect(r.partials.length).toBeGreaterThanOrEqual(3);
-    const hz = r.partials.map((p) => p.hz);
-    expect(hz[0]).toBeCloseTo(420);
-    // Not whole-number multiples of the lowest tone.
-    expect(hz.some((f) => Math.abs(f / hz[0]! - Math.round(f / hz[0]!)) > 0.1)).toBe(true);
-    for (let i = 1; i < r.partials.length; i += 1) {
-      expect(r.partials[i]!.seconds).toBeLessThan(r.partials[i - 1]!.seconds);
-    }
-    expect(Math.max(...r.partials.map((p) => p.seconds))).toBeLessThanOrEqual(1);
-    expect(r.crunch).toBeNull();
-  });
-
-  it("copes with out-of-range strength", () => {
-    expect(crashRecipe("car", 5)).toEqual(crashRecipe("car", 1));
-    expect(crashRecipe("car", Number.NaN)).toEqual(crashRecipe("car", 0));
-  });
-});
-
 describe("CarAudio without Web Audio", () => {
   it("does nothing and does not throw", () => {
     const audio = new CarAudio();
     expect(() => audio.crash("building", 1)).not.toThrow();
     expect(() => audio.crash("pole", 0.3)).not.toThrow();
+    expect(() => audio.crash("tree", 0.8, { part: "rear", knockedDown: true })).not.toThrow();
+    expect(() => audio.crash("car", 0.5, { part: undefined })).not.toThrow();
     expect(() =>
       audio.update({ gear: "2", rpmFraction: 0.4, throttle: 1, running: true, slide: 3, damage: 0.8 }),
     ).not.toThrow();

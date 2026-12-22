@@ -17,11 +17,15 @@ export interface ControlElements {
 
 type Pedal = "gas" | "brake" | "handbrake" | "horn" | "lights" | "engine";
 
+/** WHEEL: drag a thumb on the steering area. TILT: turn the phone like a steering wheel. */
+export type SteerMode = "wheel" | "tilt";
+
 /**
  * Touch controls with real multi-touch: one thumb steers while the other works the pedals.
  *
- * - Steering: put a thumb anywhere on the wheel area and drag left or right. Letting go
- *   returns the wheel to straight ahead.
+ * - Steering (WHEEL mode): put a thumb anywhere on the wheel area and drag left or right.
+ *   Letting go returns the wheel to straight ahead. In TILT mode the steering comes from the
+ *   tilt sensors (`setTiltSteering`) and the wheel area only shows it.
  * - Gas, brake, handbrake, horn, lights and engine are held: pressed while a finger is on them.
  *   (The game switches the headlights, or the ignition, each time that button goes down.)
  * - The arrow buttons work the turn signal: tap one to flash that side, tap again to stop.
@@ -38,6 +42,7 @@ export class TouchControls {
   private steering = 0;
   private readonly pedalPointers = new Map<number, Pedal>();
   private enabled = false;
+  private mode: SteerMode = "wheel";
   private readonly signal = new TurnSignal();
   private blinkTimer: number | null = null;
 
@@ -95,6 +100,29 @@ export class TouchControls {
     };
   }
 
+  get steerMode(): SteerMode {
+    return this.mode;
+  }
+
+  /** Switch between dragging the wheel and tilting the phone. Starts from straight ahead. */
+  setSteerMode(mode: SteerMode): void {
+    if (mode === this.mode) return;
+    this.mode = mode;
+    this.steerPointer = null;
+    this.steering = 0;
+    this.els.steerPad.classList.toggle("is-tilt", mode === "tilt");
+    this.emit();
+  }
+
+  /** Steering from the tilt sensors (-1…1). Used only in TILT mode while enabled. */
+  setTiltSteering(steering: number): void {
+    if (this.mode !== "tilt" || !this.enabled) return;
+    const clamped = Number.isFinite(steering) ? Math.max(-1, Math.min(1, steering)) : 0;
+    if (clamped === this.steering) return;
+    this.steering = clamped;
+    this.emit();
+  }
+
   /** Controls only respond while paired with the game. Disabling lets go of everything. */
   setEnabled(enabled: boolean): void {
     this.enabled = enabled;
@@ -110,7 +138,7 @@ export class TouchControls {
   };
 
   private readonly onSteerDown = (event: PointerEvent): void => {
-    if (!this.enabled || this.steerPointer !== null) return;
+    if (!this.enabled || this.mode !== "wheel" || this.steerPointer !== null) return;
     event.preventDefault();
     this.steerPointer = { id: event.pointerId, startX: event.clientX };
     this.emit();

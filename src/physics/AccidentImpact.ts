@@ -1,3 +1,4 @@
+import { GameConfig } from "../core/GameConfig";
 import type { VehicleState } from "../vehicle/VehiclePhysics";
 
 /**
@@ -6,6 +7,9 @@ import type { VehicleState } from "../vehicle/VehiclePhysics";
  *
  * - Buildings and other cars do not give way: the car stops on the spot. A light scrape
  *   (the car mostly moving along the wall) slides along it instead.
+ * - A corner knocked by the body's own turn (the rear swinging into a post in a tight turn or
+ *   a handbrake skid) checks the turn and nudges the car instead of stopping it; damage comes
+ *   from that corner's speed into the obstacle.
  * - Trees and lamp posts are thin. Hit hard enough, they are knocked down (`breaksAt`): the
  *   car loses part of its speed and drives on, and the post or tree falls over. A slower knock
  *   glances the car off to the side. A tree costs more speed and damage than a lamp post.
@@ -63,10 +67,43 @@ export interface ImpactResult {
 }
 
 /**
+ * Bounce of a corner knocked by the body's turn (0: the corner just stops, 1: fully elastic).
+ * A little bounce, so a rear corner swinging into a post kicks the tail back a touch.
+ */
+export const CORNER_RESTITUTION = 0.15;
+
+/**
+ * The body's resistance to turning, per unit mass, in m² (a uniform 4.0 × 1.9 m slab:
+ * (length² + width²) / 12). A knock at a corner turns the car; through the centre it does not.
+ */
+export function yawInertia(): number {
+  const { bodyLength, bodyWidth } = GameConfig.vehicle;
+  return (bodyLength * bodyLength + bodyWidth * bodyWidth) / 12;
+}
+
+/** Where on the body the car touched, as an offset from the body centre in world metres. */
+export interface ContactOffset {
+  readonly x: number;
+  readonly z: number;
+}
+
+/**
  * The car touches an obstacle whose surface faces along (nx, nz) (pointing out of the obstacle,
- * towards the car). Returns the car's new speed and slide, and the damage.
- * `firstContact` is false while the car stays touching the same thing: then a tree or a post
- * only holds the car out (no new loss of speed or damage), so the car can slide round it.
+ * towards the car), at `at` (offset of the touching point from the body centre; missing means
+ * a hit in line with the centre). Returns the car's new motion and the damage.
+ *
+ * The speed of the touching point into the obstacle counts, not only the car's forward speed:
+ * point speed = body speed + turn rate × lever arm. So
+ * - when the car's travel drives the hit (head-on, reversing into a wall, glancing off a post)
+ *   the rules below apply as before: buildings and cars stop it dead, a scrape slides along,
+ *   trees and posts glance off or get knocked down;
+ * - when the body's turn drives it (a rear corner swinging into a post or wall in a sharp turn
+ *   or a handbrake skid), the knock stops that corner: the car's turn is checked or reversed
+ *   and it is nudged a little away, as a rigid body hit at that point would be. It is not
+ *   stopped dead, and the damage grows with the corner's speed.
+ *
+ * `firstContact` is false while the car stays touching the same thing: then nothing new is
+ * damaged and only the motion into the obstacle is held back, so the car can slide round it.
  */
 export function impactResponse(
   state: VehicleState,
@@ -74,6 +111,7 @@ export function impactResponse(
   nz: number,
   what: Obstacle,
   firstContact: boolean,
+  at?: ContactOffset,
 ): ImpactResult {
   const rule = IMPACT_RULES[what];
   const h = state.heading;
@@ -82,43 +120,85 @@ export function impactResponse(
   const fz = -Math.cos(h);
   const rx = Math.cos(h);
   const rz = Math.sin(h);
-  const slide = state.slide ?? 0;
-  const vx = fx * state.speed + rx * slide;
-  const vz = fz * state.speed + rz * slide;
-  const into = -(vx * nx + vz * nz);
-  const total = Math.hypot(vx, vz);
-  if (into <= 0 || total < 1e-9) return { state, impact: 0, damage: 0, stopped: false, breaks: false };
+  const omega = state.yawRate ?? 0;
+  const pivot = state.pivot ?? 0;
+  // `speed` and `slide` are the pivot's velocity; the centre's differs by the turn about the pivot.
+  const centreSlide = (state.slide ?? 0) - omega * pivot;
+  const vx = fx * state.speed + rx * centreSlide;
+  const vz = fz * state.speed + rz * centreSlide;
+  // Lever arm of the touching point about the centre, for a push along n. A turn moves a point
+  // at offset (ax, az) with velocity omega × (-az, ax), so along n at omega × k.
+  const ax = at?.x ?? 0;
+  const az = at?.z ?? 0;
+  const k = ax * nz - az * nx;
+  const linearInto = -(vx * nx + vz * nz);
+  const spinInto = -omega * k;
+  const into = linearInto + spinInto;
+  if (into <= 1e-9) return { state, impact: 0, damage: 0, stopped: false, breaks: false };
 
-  const share = into / total;
-  const back = (wx: number, wz: number, extraSlide = 0): VehicleState => ({
-    ...state,
-    speed: wx * fx + wz * fz,
-    slide: wx * rx + wz * rz + extraSlide,
-  });
+  /** The state with the centre moving at (wx, wz), turning at `turn`, plus `extraSlide`. */
+  const back = (wx: number, wz: number, turn = omega, extraSlide = 0): VehicleState => {
+    const px = wx + turn * pivot * rx;
+    const pz = wz + turn * pivot * rz;
+    const changed = turn !== omega;
+    return {
+      ...state,
+      speed: px * fx + pz * fz,
+      slide: px * rx + pz * rz + extraSlide,
+      ...(changed ? { yawRate: turn, spin: (state.spin ?? 0) + (turn - omega) } : {}),
+    };
+  };
+
+  const damageAt = (speed: number): number => (firstContact ? rule.damagePerMs * Math.max(0, speed - DAMAGE_THRESHOLD) : 0);
+
+  if (spinInto > linearInto) {
+    // The body's turn drives this corner into the obstacle: a knock at that point. The impulse
+    // j along n stops the corner (with a little bounce on the first hit); with a long lever arm
+    // most of it goes into checking the turn and only a little into pushing the car.
+    const inertia = yawInertia();
+    let j = ((1 + (firstContact ? CORNER_RESTITUTION : 0)) * into) / (1 + (k * k) / inertia);
+    const breaks = !rule.stops && firstContact && into >= rule.breaksAt;
+    // A post or tree that gives way only takes part of the knock.
+    if (breaks) j *= rule.lossWhenBroken;
+    return {
+      state: back(vx + nx * j, vz + nz * j, omega + (j * k) / inertia),
+      impact: into,
+      damage: damageAt(into),
+      stopped: false,
+      breaks,
+    };
+  }
+
+  // The car's travel drives the hit.
+  const total = Math.hypot(vx, vz);
+  const share = total > 1e-9 ? Math.min(1, linearInto / total) : 1;
 
   if (rule.stops) {
     if (share < GRAZE) {
       // Scrape: keep only the motion along the wall.
-      const state2 = back(vx + nx * into, vz + nz * into);
+      const state2 = back(vx + nx * linearInto, vz + nz * linearInto);
       const damage = firstContact ? SCRAPE_DAMAGE_PER_MS * into : 0;
       return { state: state2, impact: into, damage, stopped: false, breaks: false };
     }
-    const damage = firstContact ? rule.damagePerMs * Math.max(0, into - DAMAGE_THRESHOLD) : 0;
-    return { state: { ...state, speed: 0, slide: 0 }, impact: into, damage, stopped: true, breaks: false };
+    const stoppedState: VehicleState =
+      state.yawRate === undefined && state.spin === undefined
+        ? { ...state, speed: 0, slide: 0 }
+        : { ...state, speed: 0, slide: 0, yawRate: 0, spin: 0 };
+    return { state: stoppedState, impact: into, damage: damageAt(into), stopped: true, breaks: false };
   }
 
   if (!firstContact) {
     // Still touching the trunk or post: only the part of the motion into it is held back.
-    return { state: back(vx + nx * into, vz + nz * into), impact: 0, damage: 0, stopped: false, breaks: false };
+    return { state: back(vx + nx * linearInto, vz + nz * linearInto), impact: 0, damage: 0, stopped: false, breaks: false };
   }
 
-  const damage = rule.damagePerMs * Math.max(0, into - DAMAGE_THRESHOLD);
+  const damage = damageAt(into);
   let side = nx * rx + nz * rz;
   if (into >= rule.breaksAt) {
     // Knocked down: the car ploughs on, slower, nudged a little away from the impact.
     const keep = 1 - rule.lossWhenBroken * share;
     return {
-      state: back(vx * keep, vz * keep, side * into * rule.deflect * 0.3),
+      state: back(vx * keep, vz * keep, omega, side * into * rule.deflect * 0.3),
       impact: into,
       damage,
       stopped: false,
@@ -130,7 +210,7 @@ export function impactResponse(
   // obstacle was not on. A dead-centre hit still throws the car a little to one side.
   const keep = 1 - rule.speedLoss * share;
   if (Math.abs(side) < 0.2) side = side < 0 ? -0.2 : 0.2;
-  const state2 = back(vx * keep, vz * keep, side * into * rule.deflect);
+  const state2 = back(vx * keep, vz * keep, omega, side * into * rule.deflect);
   return { state: state2, impact: into, damage, stopped: false, breaks: false };
 }
 

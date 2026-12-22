@@ -12,8 +12,10 @@
  * - tyres: a screech while the car slides (handbrake skid).
  * - indicator: the tick-tock of the flasher relay.
  * - damage: a crashed engine runs rough, quieter and slightly out of tune, and misfires.
- * - crashes: a thump and crunching metal (building, car), a wooden thud (tree) or a ringing
- *   clang (lamp post), louder and longer for harder hits.
+ * - crashes: two parts (src/audio/CrashSound.ts): the car's own bodywork crumpling first,
+ *   then, 60 to 180 ms later, the thing that was hit (masonry, the other car, a tree, a lamp
+ *   post), with debris, rattles and a fallen tree's or post's landing after. Louder, brighter
+ *   and longer for harder hits.
  *
  * Browsers only allow sound after the player clicks or presses a key on the page; call
  * `resumeAudio()` from that click (the Start button does).
@@ -38,6 +40,9 @@ import {
   type PulseShape,
 } from "../audio/EngineModel";
 import { ENGINE_PROCESSOR, EngineSynth, type SynthControls } from "../audio/EngineSynth";
+import { CrashSound, crashPlan, type CrashOptions } from "../audio/CrashSound";
+
+export type { CrashOptions, CrashPart } from "../audio/CrashSound";
 
 let shared: AudioContext | null = null;
 
@@ -134,234 +139,6 @@ export function engineVoice(state: EngineState): EngineVoice {
     pulse: pulseShape(throttle, rpm),
     intake: intakeFor(throttle, rpm),
   };
-}
-
-// ------------------------------------------------------------------ crash sounds (pure recipe)
-
-/** A falling sine: the body thump of an impact. */
-export interface ThumpLayer {
-  readonly fromHz: number;
-  readonly toHz: number;
-  readonly seconds: number;
-  readonly gain: number;
-}
-
-/** A burst of filtered noise. `startsAt` lists when each overlapping burst begins (seconds). */
-export interface NoiseLayer {
-  readonly filter: "bandpass" | "lowpass" | "highpass";
-  readonly hz: number;
-  readonly q: number;
-  readonly seconds: number;
-  readonly gain: number;
-  readonly startsAt: readonly number[];
-  /** True for a stuttering, jagged decay (crunching metal); false for a smooth one. */
-  readonly jagged: boolean;
-}
-
-/** One ringing tone of a struck metal pole. */
-export interface ClangPartial {
-  readonly hz: number;
-  readonly seconds: number;
-  readonly gain: number;
-}
-
-/** Everything needed to play one crash. Pure numbers, so it can be tested without audio. */
-export interface CrashRecipe {
-  /** Overall loudness of the crash, 0 to 1. */
-  readonly volume: number;
-  /** When the last layer has died away, in seconds. */
-  readonly duration: number;
-  readonly thump: ThumpLayer;
-  /** Crunching metal (building or car). */
-  readonly crunch: NoiseLayer | null;
-  /** Glass and loose metal settling after a hard crash. */
-  readonly rattle: NoiseLayer | null;
-  /** The dull woody knock of a tree. */
-  readonly knock: NoiseLayer | null;
-  /** The snap of a tree trunk breaking (strong hits only). */
-  readonly crack: NoiseLayer | null;
-  /** Leaves shaking after a strong tree hit. */
-  readonly rustle: NoiseLayer | null;
-  /** The ringing clang of a metal pole. */
-  readonly partials: readonly ClangPartial[];
-}
-
-/** The ring of a lamp post: inharmonic tones, the high ones dying first. */
-const POLE_PARTIALS: readonly (readonly [hz: number, seconds: number, gain: number])[] = [
-  [420, 0.9, 0.5],
-  [1130, 0.65, 0.35],
-  [2210, 0.42, 0.24],
-  [3350, 0.28, 0.15],
-];
-
-/**
- * How a crash into `what` sounds at `strength` (0 to 1; the caller passes
- * min(1, impactSpeed / 15)). Stronger hits are louder and last longer.
- */
-export function crashRecipe(what: Obstacle, strength: number): CrashRecipe {
-  const s = Math.min(1, Math.max(0, Number.isFinite(strength) ? strength : 0));
-  const loud = 0.25 + 0.75 * s;
-  const long = 0.5 + 0.5 * s;
-  const none = { crunch: null, rattle: null, knock: null, crack: null, rustle: null, partials: [] };
-
-  let recipe: Omit<CrashRecipe, "duration">;
-  if (what === "building" || what === "car") {
-    const bursts = 1 + Math.round(2 * s);
-    recipe = {
-      ...none,
-      volume: (what === "building" ? 1 : 0.9) * loud,
-      thump: { fromHz: 90, toHz: 35, seconds: 0.3 * long + 0.05, gain: 0.9 },
-      crunch: {
-        filter: "bandpass",
-        hz: what === "building" ? 2200 : 1700,
-        q: 1.3,
-        seconds: 0.4 + 0.3 * s,
-        gain: 0.6,
-        startsAt: [0, 0.07, 0.16].slice(0, bursts),
-        jagged: true,
-      },
-      rattle: {
-        filter: "highpass",
-        hz: 4500,
-        q: 0.7,
-        seconds: 0.4 + 0.6 * s,
-        gain: 0.12,
-        startsAt: [0.05],
-        jagged: true,
-      },
-    };
-  } else if (what === "tree") {
-    recipe = {
-      ...none,
-      volume: 0.75 * loud,
-      thump: { fromHz: 120, toHz: 55, seconds: 0.18 * long + 0.04, gain: 0.85 },
-      knock: { filter: "lowpass", hz: 600, q: 1, seconds: 0.08, gain: 0.5, startsAt: [0], jagged: false },
-      crack:
-        s > 0.5
-          ? { filter: "highpass", hz: 1200, q: 0.5, seconds: 0.035, gain: 0.45, startsAt: [0.02], jagged: false }
-          : null,
-      rustle:
-        s > 0.4
-          ? { filter: "highpass", hz: 3000, q: 0.5, seconds: 0.5, gain: 0.1, startsAt: [0.04], jagged: true }
-          : null,
-    };
-  } else {
-    recipe = {
-      ...none,
-      volume: 0.6 * loud,
-      thump: { fromHz: 100, toHz: 45, seconds: 0.12, gain: 0.5 },
-      partials: POLE_PARTIALS.map(([hz, seconds, gain]) => ({ hz, seconds: seconds * long, gain })),
-    };
-  }
-
-  const ends = [recipe.thump.seconds, ...recipe.partials.map((p) => p.seconds)];
-  for (const layer of [recipe.crunch, recipe.rattle, recipe.knock, recipe.crack, recipe.rustle]) {
-    if (layer) ends.push(Math.max(...layer.startsAt) + layer.seconds);
-  }
-  return { ...recipe, duration: Math.max(...ends) };
-}
-
-let noiseBuffer: AudioBuffer | null = null;
-
-/** Two seconds of white noise, made once and shared by every crash. */
-function whiteNoise(context: AudioContext): AudioBuffer {
-  if (noiseBuffer && noiseBuffer.sampleRate === context.sampleRate) return noiseBuffer;
-  const buffer = context.createBuffer(1, context.sampleRate * 2, context.sampleRate);
-  const data = buffer.getChannelData(0);
-  for (let i = 0; i < data.length; i += 1) data[i] = Math.random() * 2 - 1;
-  noiseBuffer = buffer;
-  return buffer;
-}
-
-/** Stop-and-tidy: when `source` ends, unplug it and every node after it. */
-function cleanUpAfter(source: AudioScheduledSourceNode, nodes: readonly AudioNode[]): void {
-  source.onended = () => {
-    source.disconnect();
-    for (const node of nodes) node.disconnect();
-  };
-}
-
-/** Play one crash recipe into `out`, starting now. Every node is one-shot and unplugged afterwards. */
-function playCrash(context: AudioContext, out: AudioNode, recipe: CrashRecipe): void {
-  const t = context.currentTime + 0.005;
-  const level = context.createGain();
-  level.gain.value = recipe.volume;
-  level.connect(out);
-  // Unplug the crash's own level control once everything has died away.
-  const done = context.createConstantSource();
-  done.connect(level);
-  done.offset.value = 0;
-  cleanUpAfter(done, [level]);
-  done.start(t);
-  done.stop(t + recipe.duration + 0.1);
-
-  // Thump: a sine sweeping down.
-  const { thump } = recipe;
-  const osc = context.createOscillator();
-  const oscGain = context.createGain();
-  osc.frequency.setValueAtTime(thump.fromHz, t);
-  osc.frequency.exponentialRampToValueAtTime(thump.toHz, t + thump.seconds);
-  oscGain.gain.setValueAtTime(0.0001, t);
-  oscGain.gain.exponentialRampToValueAtTime(thump.gain, t + 0.006);
-  oscGain.gain.exponentialRampToValueAtTime(0.0001, t + thump.seconds);
-  osc.connect(oscGain);
-  oscGain.connect(level);
-  cleanUpAfter(osc, [oscGain]);
-  osc.start(t);
-  osc.stop(t + thump.seconds + 0.02);
-
-  // Ringing partials of a metal pole.
-  for (const p of recipe.partials) {
-    const tone = context.createOscillator();
-    const toneGain = context.createGain();
-    tone.frequency.value = p.hz * (1 + (Math.random() - 0.5) * 0.01);
-    toneGain.gain.setValueAtTime(0.0001, t);
-    toneGain.gain.exponentialRampToValueAtTime(p.gain, t + 0.003);
-    toneGain.gain.exponentialRampToValueAtTime(0.0001, t + p.seconds);
-    tone.connect(toneGain);
-    toneGain.connect(level);
-    cleanUpAfter(tone, [toneGain]);
-    tone.start(t);
-    tone.stop(t + p.seconds + 0.02);
-  }
-
-  // Noise layers: crunch, rattle, knock, crack, rustle.
-  const buffer = whiteNoise(context);
-  for (const layer of [recipe.crunch, recipe.rattle, recipe.knock, recipe.crack, recipe.rustle]) {
-    if (!layer) continue;
-    for (const [i, offset] of layer.startsAt.entries()) {
-      const start = t + offset;
-      // Later bursts are a little quieter and shorter.
-      const seconds = layer.seconds * (1 - 0.2 * i);
-      const peak = layer.gain * (1 - 0.25 * i);
-      const source = context.createBufferSource();
-      source.buffer = buffer;
-      const filter = context.createBiquadFilter();
-      filter.type = layer.filter;
-      filter.frequency.value = layer.hz * (1 + (Math.random() - 0.5) * 0.3);
-      filter.Q.value = layer.q;
-      const gain = context.createGain();
-      gain.gain.setValueAtTime(0.0001, start);
-      gain.gain.linearRampToValueAtTime(peak, start + 0.004);
-      if (layer.jagged) {
-        // A stuttering decay: the loudness jumps about as it falls, like metal tearing.
-        const steps = Math.max(4, Math.round(seconds / 0.025));
-        for (let k = 1; k <= steps; k += 1) {
-          const at = start + 0.004 + (seconds * k) / steps;
-          const fall = Math.pow(1 - k / steps, 2);
-          gain.gain.linearRampToValueAtTime(Math.max(0.0001, peak * fall * (0.3 + 0.7 * Math.random())), at);
-        }
-      } else {
-        gain.gain.exponentialRampToValueAtTime(0.0001, start + seconds);
-      }
-      source.connect(filter);
-      filter.connect(gain);
-      gain.connect(level);
-      cleanUpAfter(source, [filter, gain]);
-      source.start(start, Math.max(0, Math.random() * (buffer.duration - seconds - 0.05)));
-      source.stop(start + seconds + 0.02);
-    }
-  }
 }
 
 /** Tyre screech loudness, 0 to 1, from the sideways slide speed (m/s). */
@@ -496,7 +273,7 @@ export class CarAudio {
   private lastGrowl = -1;
   private lastTime = -1;
   /** Crash sounds go straight to the speakers, not through the engine's master (silent when paused). */
-  private crashBus: GainNode | null = null;
+  private crashSound: CrashSound | null = null;
   /** The ignition as last seen, and when it changed (audio-clock seconds). */
   private ignition: Ignition | null = null;
   private ignitionAt = 0;
@@ -589,17 +366,16 @@ export class CarAudio {
 
   /**
    * The sound of hitting `what`. `strength` is 0 to 1: pass min(1, impactSpeed / 15).
-   * Plays even when the engine is off or wrecked. Does nothing without Web Audio.
+   * Two parts (see src/audio/CrashSound.ts): the car's own bodywork at the `opts.part` that hit
+   * (front if missing), then the object 60 to 180 ms later; `opts.knockedDown` adds a fallen
+   * tree's or post's landing. Plays even when the engine is off or wrecked. Does nothing
+   * without Web Audio.
    */
-  crash(what: Obstacle, strength: number): void {
+  crash(what: Obstacle, strength: number, opts: CrashOptions = {}): void {
     const context = audioContext();
     if (!context) return;
-    if (!this.crashBus) {
-      this.crashBus = context.createGain();
-      this.crashBus.gain.value = CRASH_LEVEL;
-      this.crashBus.connect(context.destination);
-    }
-    playCrash(context, this.crashBus, crashRecipe(what, strength));
+    this.crashSound ??= new CrashSound(context, context.destination, CRASH_LEVEL);
+    this.crashSound.play(crashPlan(what, strength, opts));
   }
 
   /** The oscillator stand-in follows the revs (including cranking and dying away). */

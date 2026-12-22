@@ -1,5 +1,15 @@
 import type { Zone } from "./BuildingDesigns";
-import { blockCentre, blockOf, isOnRoad, isPark, LOT_HALF, SIDEWALK, zoneOf } from "./CityLayout";
+import {
+  blockCentre,
+  blockOf,
+  CURB_HEIGHT,
+  isOnRoad,
+  isPark,
+  LOT_GROUND,
+  LOT_HALF,
+  SIDEWALK,
+  zoneOf,
+} from "./CityLayout";
 
 /**
  * What the tyres are on. Drawn and driven the same way:
@@ -57,6 +67,29 @@ export function groundAt(seed: number, x: number, z: number): Ground {
   }
   if (isPark(seed, bi, bj) && Math.min(ax, az) <= PARK_PATH_HALF) return "sidewalk";
   return "grass";
+}
+
+/** Park paths are gravel laid this thick on the lawn (as `CityWorld` draws them). */
+export const PARK_PATH_RISE = 0.02;
+
+/**
+ * Height of the surface the tyres stand on at world point (x, z), in metres, matching what
+ * `CityWorld` draws: the street is 0; the sidewalk ring (and its kerb stone) is CURB_HEIGHT; a
+ * grass verge on it stands VERGE_HEIGHT higher; the ground inside a block (lawn, paved yard) is
+ * LOT_GROUND, a little below the sidewalk; park paths are PARK_PATH_RISE above the lawn.
+ * Pure and cheap, like `groundAt` (buildings are not included: the car cannot get on them).
+ */
+export function heightAt(seed: number, x: number, z: number): number {
+  if (isOnRoad(x, z)) return 0;
+  const { bi, bj } = blockOf(x, z);
+  const c = blockCentre(bi, bj);
+  const ax = Math.abs(x - c.x);
+  const az = Math.abs(z - c.z);
+  if (ax > LOT_HALF || az > LOT_HALF) {
+    return groundAt(seed, x, z) === "grass" ? CURB_HEIGHT + VERGE_HEIGHT : CURB_HEIGHT;
+  }
+  if (isPark(seed, bi, bj) && Math.min(ax, az) <= PARK_PATH_HALF) return LOT_GROUND + PARK_PATH_RISE;
+  return LOT_GROUND;
 }
 
 /**

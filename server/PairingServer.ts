@@ -24,6 +24,11 @@ export interface PairingServerOptions {
   readonly lan: LanAddress;
   /** The port the game is served on. */
   readonly port: number;
+  /**
+   * True when the game is served over https (`npm run dev:https`). The phone's address, the QR
+   * code and the allowed Origin then use https; phones need https for the tilt sensors.
+   */
+  readonly secure?: boolean;
   /** Rules engine. Tests pass one with a fake clock. */
   readonly registry?: SessionRegistry;
   /** Where a connection comes from. Tests override this to pretend to be on another network. */
@@ -36,7 +41,7 @@ export interface PairingServerOptions {
 }
 
 export interface PairingServer {
-  /** The address phones should open, e.g. http://192.168.1.5:5173/ */
+  /** The address phones should open, e.g. http://192.168.1.5:5173/ (https in the https mode). */
   readonly baseAddress: string;
   close(): void;
 }
@@ -67,8 +72,9 @@ export function attachPairingServer(httpServer: Server, options: PairingServerOp
   const clientAddress = options.clientAddress ?? ((request) => normalizeAddress(request.socket.remoteAddress));
   const log = options.log ?? (() => undefined);
   const now = options.now ?? (() => Date.now());
-  const baseAddress = `http://${lan.address}:${port}/`;
-  const allowedOrigin = `http://${lan.address}:${port}`;
+  const scheme = options.secure === true ? "https" : "http";
+  const baseAddress = `${scheme}://${lan.address}:${port}/`;
+  const allowedOrigin = `${scheme}://${lan.address}:${port}`;
 
   const wss = new WebSocketServer({ noServer: true, maxPayload: PAIRING.maxMessageBytes });
   const hosts = new Map<number, WebSocket>();

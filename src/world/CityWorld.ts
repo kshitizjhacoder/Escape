@@ -20,6 +20,7 @@ import {
   GRASS_TILE,
   type Ground,
   groundAt,
+  heightAt,
   isGreen,
   PARK_PATH_HALF,
   VERGE_END,
@@ -342,6 +343,11 @@ export class CityWorld {
   /** What the ground is at (x, z) in this city: asphalt, sidewalk (paving) or grass. Cheap; see `groundAt`. */
   groundAt(x: number, z: number): Ground {
     return groundAt(this.seed, x, z);
+  }
+
+  /** Height of the drivable surface at (x, z): road 0, sidewalk CURB_HEIGHT, lawns lower. See `heightAt`. */
+  heightAt(x: number, z: number): number {
+    return heightAt(this.seed, x, z);
   }
 
   /** Number of blocks of buildings currently built. */
