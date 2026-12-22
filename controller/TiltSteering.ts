@@ -51,8 +51,10 @@ export class TiltSteering {
   ) {}
 
   static support(): TiltSupport {
-    if (!orientationClass() && !motionClass()) return "unsupported";
+    // Check https first: on a plain http page browsers hide the sensor classes entirely, so
+    // "no sensor" there really means "not https".
     if (!window.isSecureContext) return "insecure";
+    if (!orientationClass() && !motionClass()) return "unsupported";
     return "ok";
   }
 
