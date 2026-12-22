@@ -5,14 +5,28 @@ import { FixedTimestepLoop } from "./core/GameLoop";
 import { InputManager } from "./core/InputManager";
 import { SceneManager } from "./core/SceneManager";
 import { Cockpit, COCKPIT_LAYER } from "./vehicle/Cockpit";
+import { CarAudio, resumeAudio } from "./vehicle/CarAudio";
+import { FuelTank } from "./vehicle/FuelTank";
+import { Gearbox } from "./vehicle/Gearbox";
+import { Headlights } from "./vehicle/Headlights";
+import { Ignition } from "./vehicle/Ignition";
+import { Horn } from "./vehicle/Horn";
+import { TurnSignal } from "./vehicle/TurnSignal";
+import { CarHealth, DAMAGE_THRESHOLD } from "./physics/AccidentImpact";
 import { RearViewMirrors } from "./vehicle/Mirrors";
 import { PlayerVehicle } from "./vehicle/PlayerVehicle";
 import { VehicleCamera } from "./vehicle/VehicleCamera";
+import { ChaseCamera } from "./vehicle/ChaseCamera";
+import { CarModel } from "./vehicle/CarModel";
+import { verticalFovFor } from "./core/CameraFov";
 import { mergeInputs, PhoneInput } from "./net/PhoneInput";
 import { PhoneLink } from "./net/PhoneLink";
 import { PairingScreen, type StartMode } from "./ui/PairingScreen";
 import { NEUTRAL_INPUT, stepVehicle } from "./vehicle/VehiclePhysics";
 import { CityWorld } from "./world/CityWorld";
+import { type Ground } from "./world/Ground";
+import { Suspension } from "./vehicle/Suspension";
+import { TyreSound } from "./audio/TyreSound";
 import { resolveCollisions } from "./physics/Collision";
 
 function start(): void {
@@ -31,10 +45,61 @@ function start(): void {
   mirrors.mountTo(vehicle.object);
   const cockpit = new Cockpit(mirrors.texture);
   vehicle.object.add(cockpit.group);
+  const headlights = new Headlights(vehicle.object);
+  // The car seen from outside (third-person view). It casts a real sun shadow; its soft
+  // contact-shadow decal must not.
+  const carModel = new CarModel();
+  vehicle.object.add(carModel.group);
+  view.castShadows(carModel.group);
+  const contactShadow = carModel.group.getObjectByName("car-shadow");
+  if (contactShadow) contactShadow.castShadow = false;
+  const horn = new Horn();
+  const carAudio = new CarAudio();
+  const signal = new TurnSignal();
+  const health = new CarHealth();
+  const healthLabel = document.getElementById("health");
+  const healthBar = document.getElementById("health-bar");
+  // The engine starts off: I (or the phone's ENGINE button) turns it on, and the first throttle
+  // press also starts it (see Ignition). Fuel burns while it runs; an empty tank stalls it.
+  const ignition = new Ignition();
+  const fuel = new FuelTank();
+  // Automatic by default (the old behaviour). X / Z, or the phone in tilt mode, switch to the
+  // manual gearbox; R goes back to automatic.
+  const gearbox = new Gearbox();
+  const fuelLabel = document.getElementById("fuel");
+  const fuelBar = document.getElementById("fuel-bar");
+  const engineNotice = document.getElementById("engine-notice");
+  const tyreSound = new TyreSound();
+  // Four-corner springs: the car rides up kerbs (front first, then rear) and tilts with one side up.
+  const suspension = new Suspension();
+  const heightAt = (x: number, z: number): number => world.heightAt(x, z);
+  suspension.reset(vehicle.currentState, heightAt);
+  let ground: Ground = world.groundAt(vehicle.currentState.x, vehicle.currentState.z);
   const vehicleCamera = new VehicleCamera(view.camera);
   vehicleCamera.mountTo(vehicle.object);
   // The driver sees the world and the cockpit; the mirror camera sees only the world.
   view.camera.layers.enable(COCKPIT_LAYER);
+  const chaseCamera = new ChaseCamera(view.camera);
+
+  // View: third person behind the car (default) or the cockpit. V switches; ?view=cockpit starts
+  // in the cockpit. Third person hides the cockpit and skips the mirror pass; the cockpit view
+  // hides the exterior body (the headlights still work, they are lights on the car object).
+  let viewMode: "chase" | "cockpit" =
+    new URLSearchParams(window.location.search).get("view") === "cockpit" ? "cockpit" : "chase";
+  const applyView = (): void => {
+    const chase = viewMode === "chase";
+    cockpit.group.visible = !chase;
+    carModel.visible = chase;
+    if (chase) {
+      view.scene.add(view.camera);
+      chaseCamera.snap();
+    } else {
+      vehicleCamera.mountTo(vehicle.object);
+      view.camera.fov = verticalFovFor(view.camera.aspect);
+      view.camera.updateProjectionMatrix();
+    }
+  };
+  applyView();
 
   const input = new InputManager(window);
 
@@ -46,18 +111,31 @@ function start(): void {
   const pairing = new PairingScreen(document.body, (chosen) => {
     started = true;
     mode = chosen;
+    // The Start click is what lets the browser play sound.
+    resumeAudio();
     // Drop focus from the start button, so Space (handbrake) cannot press it again.
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
   });
 
   // Phone controls. Keyboard and phone both drive; a silent phone counts as neutral after 1.5 s.
   const phoneInput = new PhoneInput();
+  // Small notice over the running game while the phone reconnects (it does not pause the game).
+  const phoneNotice = document.getElementById("phone-notice");
+  // Dev/tests only: `?phoneGraceMs=2000` asks the dev server for a short reconnect grace period.
+  const graceParam = Number(new URLSearchParams(window.location.search).get("phoneGraceMs"));
+  const phoneGraceMs = import.meta.env.DEV && Number.isFinite(graceParam) && graceParam > 0 ? graceParam : null;
   const phoneLink = new PhoneLink(
     (state) => {
       pairing.update(state);
-      if (state.kind !== "connected") {
+      if (phoneNotice) phoneNotice.hidden = !(started && state.kind === "reconnecting");
+      if (state.kind === "reconnecting") {
+        // The phone's connection dropped but the server keeps its place for a while: the car
+        // goes neutral at once and the game keeps running; the phone reconnects by itself.
         phoneInput.clear();
-        // The phone dropped mid-game: pause and show the linking screen again.
+      } else if (state.kind !== "connected") {
+        phoneInput.clear();
+        // The phone is gone for good (it did not come back in time): pause and show the
+        // linking screen again.
         if (started && mode === "phone") {
           started = false;
           pairing.show("Phone disconnected. The game is paused. Scan the code again, or play with the keyboard.");
@@ -65,9 +143,30 @@ function start(): void {
       }
     },
     (drive) => phoneInput.set(drive, performance.now()),
+    window.location,
+    undefined,
+    phoneGraceMs,
   );
   phoneLink.start();
   let lastDrive = NEUTRAL_INPUT;
+  // The phone's lights button switches the headlights each time it goes down.
+  let phoneLightsHeld = false;
+  // The phone's engine button switches the ignition each time it goes down.
+  let phoneEngineHeld = false;
+  // The phone's UP / DOWN shift each time they go down; its tilt mode asks for the manual gearbox.
+  let phoneShiftUpHeld = false;
+  let phoneShiftDownHeld = false;
+  let phoneManual = false;
+  // The phone runs its own turn signal; the game follows it when it changes.
+  let phoneIndicator = "off";
+  let signalLampWasOn = false;
+  // True while the car is touching something, so a continuing contact is not a new crash.
+  let touching = false;
+  let crashes = 0;
+  let shownHealth = -1;
+  let shownFuel = -1;
+  let shownFuelLow: boolean | null = null;
+  let shownEngineOff: boolean | null = null;
   let hits = 0;
   const cameraWorld = new THREE.Vector3();
   exposeDebugSnapshot(() => {
@@ -77,15 +176,37 @@ function start(): void {
       cameraX: cameraWorld.x,
       cameraY: cameraWorld.y,
       cameraZ: cameraWorld.z,
-      lookYaw: vehicleCamera.currentLookYaw,
+      lookYaw: viewMode === "cockpit" ? vehicleCamera.currentLookYaw : chaseCamera.currentOrbit,
+      view: viewMode,
+      carModelVisible: carModel.visible && carModel.group.parent === vehicle.object,
       mirrorFrames: mirrors.renderCount,
       started,
       phoneFresh: phoneInput.isFresh(performance.now()),
       phoneTransport: phoneLink.transport(performance.now()),
       phoneDirect: phoneLink.directOpen,
       phoneDelayMs: phoneLink.delayMs,
+      phoneLink: phoneLink.current.kind,
       driveSteer: lastDrive.steer,
       driveThrottle: lastDrive.throttle,
+      headlights: headlights.isOn,
+      horn: horn.isOn,
+      night: world.isNight,
+      gear: cockpit.readout.gear,
+      gearbox: gearbox.mode,
+      rpm: Math.round(
+        gearbox.reading(vehicle.currentState.speed, lastDrive.throttle).rpmFraction * GameConfig.gearbox.tachMaxRpm,
+      ),
+      shiftDenied: gearbox.denied,
+      kmh: cockpit.readout.kmh,
+      slide: vehicle.currentState.slide ?? 0,
+      indicator: signal.state,
+      ignition: ignition.state,
+      fuel: fuel.fraction,
+      ground,
+      health: health.health,
+      wrecked: health.wrecked,
+      crashes,
+      fallen: world.fallenCount,
       cityBlocks: world.loadedBlocks,
       hits,
       drawCalls: view.renderer.info.render.calls,
@@ -113,11 +234,95 @@ function start(): void {
     // While the linking screen shows, the game is frozen and keys are ignored.
     const reset = input.consumeResetRequest();
     if (started && reset) {
+      // R puts the car back on the road, repaired, refuelled, with the engine running.
       vehicle.reset();
+      suspension.reset(vehicle.currentState, heightAt);
+      health.reset();
+      fuel.refill();
+      ignition.reset(now);
+      gearbox.reset();
+      touching = false;
     }
     const phoneFresh = phoneInput.isFresh(now);
-    const drive = started ? mergeInputs(input.readVehicleInput(), phoneInput.read(now)) : NEUTRAL_INPUT;
+    const wanted = started ? mergeInputs(input.readVehicleInput(), phoneInput.read(now)) : NEUTRAL_INPUT;
+    const buttons = phoneInput.readButtons(now);
+
+    // Ignition: I or the phone's ENGINE button (on its down edge) turns the key. The first throttle
+    // press with the engine off starts it too, so "Start, then hold W" still drives. A wrecked
+    // engine is dead until R; an empty tank stalls it.
+    const ignitionKey = input.consumeIgnitionToggle();
+    const phoneEnginePressed = buttons.engine && !phoneEngineHeld;
+    phoneEngineHeld = buttons.engine;
+    if (started && !health.wrecked) {
+      if (ignitionKey || phoneEnginePressed) ignition.toggle(now);
+      if (wanted.throttle > 0) ignition.throttlePressed(now);
+    }
+    if (health.wrecked) ignition.stall();
+    ignition.update(now, fuel.empty);
+
+    // A wrecked car still steers and rolls, but the engine and brakes no longer work.
+    // With the engine off (or still cranking) the throttle does nothing; brakes and steering work.
+    const powered = ignition.running ? wanted : { ...wanted, throttle: 0 };
+    const drive = health.wrecked ? { ...powered, throttle: 0, brake: 0 } : powered;
     lastDrive = drive;
+
+    // Gears. In automatic, X / Z (or the phone's UP / DOWN) first switch to manual in the gear
+    // that fits the speed; after that each press shifts once. The phone in tilt mode keeps the
+    // gearbox manual while it stays in tilt mode, and switching it back to the wheel returns to
+    // automatic.
+    const shiftUpKey = input.consumeShiftUp();
+    const shiftDownKey = input.consumeShiftDown();
+    const phoneShiftUp = buttons.shiftUp && !phoneShiftUpHeld;
+    const phoneShiftDown = buttons.shiftDown && !phoneShiftDownHeld;
+    phoneShiftUpHeld = buttons.shiftUp;
+    phoneShiftDownHeld = buttons.shiftDown;
+    if (started) {
+      const v = vehicle.currentState.speed;
+      if (buttons.manual) gearbox.setMode("manual", v);
+      else if (phoneManual) gearbox.setMode("auto", v);
+      if (shiftUpKey || phoneShiftUp) {
+        if (gearbox.mode === "manual") gearbox.shiftUp(v);
+        else gearbox.setMode("manual", v);
+      }
+      if (shiftDownKey || phoneShiftDown) {
+        if (gearbox.mode === "manual") gearbox.shiftDown(v);
+        else gearbox.setMode("manual", v);
+      }
+    }
+    phoneManual = buttons.manual;
+
+    // Lights (L or the phone's LIGHTS button), night (N) and horn (H or the phone's HORN button).
+    // Key presses are always read, so presses on the linking screen do nothing later.
+    const viewKey = input.consumeViewToggle();
+    if (started && viewKey) {
+      viewMode = viewMode === "chase" ? "cockpit" : "chase";
+      applyView();
+    }
+    const lightsKey = input.consumeLightsToggle();
+    const nightKey = input.consumeNightToggle();
+    const phoneLightsPressed = buttons.lights && !phoneLightsHeld;
+    phoneLightsHeld = buttons.lights;
+    if (started && (lightsKey || phoneLightsPressed)) headlights.toggle();
+    if (started && nightKey) {
+      world.setNight(!world.isNight);
+      // Headlights come on at dusk and go off at dawn; L still switches them by hand.
+      headlights.set(world.isNight);
+      cockpit.setNight(world.isNight);
+    }
+    horn.set(started && (input.isHornHeld() || buttons.horn));
+
+    // Turn signals: Q / E on the keyboard, or the phone's arrows. They switch off by themselves
+    // after the turn, and tick in time with the flashing lamp.
+    const signalKey = input.consumeSignalPress();
+    if (started && signalKey) signal.press(signalKey, now);
+    if (buttons.indicator !== phoneIndicator) {
+      phoneIndicator = buttons.indicator;
+      if (started) signal.set(buttons.indicator, now);
+    }
+    signal.update(drive.steer, now);
+    const signalLampOn = started && signal.lampOn(now);
+    if (signalLampOn !== signalLampWasOn && signal.state !== "off") carAudio.tick(signalLampOn);
+    signalLampWasOn = signalLampOn;
     if (inputChip) {
       const via = phoneLink.transport(now);
       const delay = phoneLink.delayMs;
@@ -132,28 +337,175 @@ function start(): void {
     // Nothing advances while paused, so the car does not coast behind the linking screen.
     const steps = loop.advance(frameSeconds);
     // After each step, buildings, trees and lamps push the car back out and take its speed.
+    // Crashes follow the rules in physics/AccidentImpact.ts: they cost health, make a sound,
+    // and knock down trees and posts that are hit hard enough.
     for (let i = 0; i < (started ? steps : 0); i += 1) {
-      const moved = stepVehicle(vehicle.currentState, drive, GameConfig.physicsStep);
-      const result = resolveCollisions(moved, world.collidersNear(moved.x, moved.z));
+      const before = vehicle.currentState;
+      // Manual gearbox: the engine's push and engine braking for this step (automatic: none,
+      // and the physics drives the car exactly as before).
+      const power = gearbox.power(before.speed, drive.throttle, ignition.running);
+      const moved = stepVehicle(before, drive, GameConfig.physicsStep, ground, power);
+      const result = resolveCollisions(moved, world.collidersNear(moved.x, moved.z), touching);
       if (result.hit) hits += 1;
-      vehicle.setState(result.state);
+      if (result.hit && !touching && result.what && result.impact >= DAMAGE_THRESHOLD) {
+        crashes += 1;
+        // Two-part crash: the car's bodywork first, then the thing it hit (and its fall, if knocked down).
+        carAudio.crash(result.what, Math.min(1, result.impact / 15), {
+          part: result.part ?? undefined,
+          knockedDown: Boolean(result.knockedDown),
+        });
+      }
+      health.apply(result.damage);
+      if (result.knockedDown) {
+        // It falls away from the part of the car that hit it (a swinging tail throws it backwards).
+        const dx = result.point ? result.point.x - result.state.x : Math.sin(before.heading);
+        const dz = result.point ? result.point.z - result.state.z : -Math.cos(before.heading);
+        const len = Math.hypot(dx, dz) || 1;
+        world.knockDown(result.knockedDown, dx / len, dz / len);
+      }
+      touching = result.hit;
+      // Suspension: kerbs lift the car, a kerb hit at speed scrubs a little speed, and each axle
+      // crossing a step thumps (sound and a small camera judder).
+      const ride = suspension.step(result.state, GameConfig.physicsStep, heightAt);
+      const s = result.state.speed;
+      const after = ride.speedLoss > 0
+        ? { ...result.state, speed: Math.sign(s) * Math.max(0, Math.abs(s) - ride.speedLoss) }
+        : result.state;
+      vehicle.setState(after);
+      vehicle.setPose(ride);
+      if (ride.jolt > 0) {
+        tyreSound.curbBump(ride.jolt);
+        vehicleCamera.bump(ride.jolt);
+      }
+      // What the tyres are on (asphalt, paving, grass), for grip and tyre sound.
+      ground = world.groundAt(after.x, after.z);
+      gearbox.update(GameConfig.physicsStep, after.speed, drive.throttle, ignition.running);
+      // Fuel burns with throttle and revs while the engine runs.
+      fuel.burn(
+        GameConfig.physicsStep,
+        gearbox.reading(after.speed, drive.throttle).rpmFraction,
+        drive.throttle,
+        ignition.running,
+      );
     }
+    // Running dry stalls the engine at once (not only at the next frame's update).
+    if (fuel.empty) ignition.update(now, true);
 
     // Per-frame visuals: steering wheel, gauges, look-around and sway.
     cockpit.setSteer(drive.steer);
-    cockpit.setInstruments(vehicle.currentState.speed, drive.throttle);
-    vehicleCamera.update(
-      frameSeconds,
-      vehicle.currentState,
-      drive.steer,
-      started && input.isLookHeld(),
-      GameConfig.vehicle.maxForwardSpeed,
+    cockpit.setIndicators({
+      headlights: headlights.isOn,
+      handbrake: drive.handbrake,
+      horn: horn.isOn,
+      signalLeft: signalLampOn && signal.state === "left",
+      signalRight: signalLampOn && signal.state === "right",
+      damaged: health.health < 30,
+      lowFuel: fuel.low,
+      engineOff: started && !ignition.running,
+    });
+    cockpit.setFuel(fuel.fraction);
+    cockpit.setEngine(ignition.state);
+    // Gear and revs: from the gearbox in manual, from the speed in automatic.
+    const gearReading = gearbox.reading(vehicle.currentState.speed, drive.throttle);
+    cockpit.setInstruments(
+      vehicle.currentState.speed,
+      drive.throttle,
+      gearbox.mode === "manual"
+        ? { gear: gearReading.gear, rpmFraction: gearReading.rpmFraction, denied: gearbox.denied }
+        : undefined,
     );
+    cockpit.setMapPosition(vehicle.currentState.x, vehicle.currentState.z, vehicle.currentState.heading, now);
+
+    // Engine and tyre sounds follow the car; the engine sounds only while it runs (never when
+    // wrecked: the ignition is stalled then).
+    const speed = vehicle.currentState.speed;
+    carAudio.update({
+      // `running` = the game is live; the ignition drives cranking, running and the run-down.
+      running: started,
+      ignition: ignition.state,
+      rpmFraction: gearReading.rpmFraction,
+      gear: gearReading.gear,
+      throttle: drive.throttle,
+      // No tarmac screech on grass: TyreSound makes the grass slide sound there.
+      slide: ground === "grass" ? 0 : (vehicle.currentState.slide ?? 0),
+      damage: health.wear,
+    });
+    tyreSound.update({
+      speed,
+      ground,
+      slide: vehicle.currentState.slide ?? 0,
+      running: started,
+    });
+
+    // Health on screen, updated only when it changes.
+    const roundedHealth = Math.ceil(health.health);
+    if (roundedHealth !== shownHealth) {
+      shownHealth = roundedHealth;
+      if (healthLabel) {
+        healthLabel.textContent = health.wrecked ? "WRECKED · press R" : `Health ${roundedHealth}%`;
+        healthLabel.dataset.level = roundedHealth > 60 ? "good" : roundedHealth > 30 ? "low" : "critical";
+      }
+      if (healthBar) healthBar.style.width = `${roundedHealth}%`;
+    }
+    // Fuel on screen (whole percent), amber when low; and the engine-off notice after Start.
+    const fuelPercent = Math.ceil(fuel.fraction * 100);
+    if (fuelPercent !== shownFuel || fuel.low !== shownFuelLow) {
+      shownFuel = fuelPercent;
+      shownFuelLow = fuel.low;
+      if (fuelLabel) {
+        fuelLabel.textContent = fuel.empty ? "Fuel empty · press R" : `Fuel ${fuelPercent}%`;
+        fuelLabel.dataset.level = fuel.low ? "low" : "good";
+      }
+      if (fuelBar) fuelBar.style.width = `${fuelPercent}%`;
+    }
+    const engineOff = started && !health.wrecked && ignition.state === "off";
+    if (engineOff !== shownEngineOff) {
+      shownEngineOff = engineOff;
+      if (engineNotice) {
+        engineNotice.hidden = !engineOff;
+        engineNotice.textContent = fuel.empty ? "OUT OF FUEL · press R" : "ENGINE OFF · press I";
+      }
+    }
+
+    // The exterior: wheels spin and steer, round headlamps glow, brake, reverse and indicator lamps.
+    {
+      const v = vehicle.currentState.speed;
+      carModel.update(frameSeconds, {
+        speed: v,
+        steer: drive.steer,
+        braking: started && drive.brake > 0 && v > 0.2,
+        reversing: v < -0.1,
+        headlights: headlights.isOn,
+        signalLeft: signalLampOn && signal.state === "left",
+        signalRight: signalLampOn && signal.state === "right",
+      });
+    }
+
+    if (viewMode === "cockpit") {
+      vehicleCamera.update(
+        frameSeconds,
+        vehicle.currentState,
+        drive.steer,
+        started && input.isLookHeld(),
+        GameConfig.vehicle.maxForwardSpeed,
+      );
+    } else {
+      const s = vehicle.currentState;
+      chaseCamera.update(
+        frameSeconds,
+        s,
+        drive.steer,
+        started && input.isLookHeld(),
+        vehicle.currentPose.height,
+        world.collidersNear(s.x, s.z),
+      );
+    }
 
     // Keep the city around the car, then draw the mirrors (every few frames)
     // into their texture, then the driver's view.
     world.update(vehicle.currentState.x, vehicle.currentState.z);
-    mirrors.render(view.renderer, view.scene);
+    // The mirrors are only seen from the cockpit.
+    if (viewMode === "cockpit") mirrors.render(view.renderer, view.scene);
     view.render();
 
     fpsFrames += 1;

@@ -45,9 +45,9 @@ test.describe("city", () => {
     const problems = await openGame(page);
     const s = await snapshot(page);
     expect(s.cityBlocks).toBe(FULL_CITY);
-    // Each block is at most three meshes; the street pattern is a handful more.
+    // Each block is at most seven meshes (plain, two facades, leaves, bark, lamp bulbs, grass); the street pattern is a handful more.
     expect(s.drawCalls).toBeGreaterThan(20);
-    expect(s.drawCalls).toBeLessThan(FULL_CITY * 3 + 40);
+    expect(s.drawCalls).toBeLessThan(FULL_CITY * 7 + 40);
     testInfo.annotations.push({ type: "render", description: `${s.drawCalls} draw calls, ${s.triangles} triangles` });
     console.log(`[city] ${s.drawCalls} draw calls, ${s.triangles} triangles, ${s.cityBlocks} blocks`);
     await shot(page, testInfo, "city-start");

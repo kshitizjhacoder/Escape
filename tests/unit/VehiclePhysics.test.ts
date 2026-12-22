@@ -7,6 +7,8 @@ import {
   type VehicleInput,
   type VehicleState,
 } from "../../src/vehicle/VehiclePhysics";
+import { GROUND_GRIP } from "../../src/vehicle/GroundGrip";
+import type { Ground } from "../../src/world/Ground";
 
 const DT = 1 / 60;
 const c = GameConfig.vehicle;
@@ -201,5 +203,128 @@ describe("stepVehicle: frame-rate independence and input handling", () => {
     const snapshot = { ...before };
     stepVehicle(before, FULL_THROTTLE, DT);
     expect(before).toEqual(snapshot);
+  });
+});
+
+describe("stepVehicle: handbrake skid (rear wheels locked)", () => {
+  const cruising: VehicleState = { ...REST_STATE, speed: 20 };
+  /** Angle between where the car points and where it is actually going, in radians. */
+  const slipAngle = (s: VehicleState): number => Math.atan2(Math.abs(s.slide ?? 0), Math.abs(s.speed));
+
+  it("keeps the car gripping (no slide) in a normal full-lock turn", () => {
+    let s = cruising;
+    let worst = 0;
+    for (let i = 0; i < 120; i += 1) {
+      s = stepVehicle(s, { ...NEUTRAL_INPUT, throttle: 0.5, steer: 1 }, DT);
+      worst = Math.max(worst, Math.abs(s.slide ?? 0));
+    }
+    expect(worst).toBe(0);
+  });
+
+  it("swings the tail out: with the handbrake and steering the car slides sideways", () => {
+    const s = run(cruising, { ...NEUTRAL_INPUT, steer: 1, handbrake: true }, 0.6);
+    expect(Math.abs(s.slide ?? 0)).toBeGreaterThan(3);
+    // Turning right, the momentum carries on to the car's left.
+    expect(s.slide ?? 0).toBeLessThan(0);
+    expect(slipAngle(s)).toBeGreaterThan(15 * (Math.PI / 180));
+  });
+
+  it("goes where the momentum carries it, not where the car points", () => {
+    const before = cruising;
+    const s = stepVehicle(run(before, { ...NEUTRAL_INPUT, steer: 1, handbrake: true }, 0.6), NEUTRAL_INPUT, DT);
+    const next = stepVehicle(s, { ...NEUTRAL_INPUT, handbrake: true }, DT);
+    const travel = Math.atan2(next.x - s.x, -(next.z - s.z));
+    expect(Math.abs(travel - s.heading)).toBeGreaterThan(0.1);
+  });
+
+  it("gets grip back after the handbrake is let go", () => {
+    const sliding = run(cruising, { ...NEUTRAL_INPUT, steer: 1, handbrake: true }, 0.6);
+    const recovered = run(sliding, NEUTRAL_INPUT, 1.5);
+    expect(recovered.slide ?? 0).toBe(0);
+  });
+
+  it("stops less hard than the foot brake, because only the rear wheels are locked", () => {
+    const hand = run(cruising, { ...NEUTRAL_INPUT, handbrake: true }, 1);
+    const foot = run(cruising, FULL_BRAKE, 1);
+    expect(hand.speed).toBeGreaterThan(foot.speed);
+    expect(hand.speed).toBeLessThan(run(cruising, NEUTRAL_INPUT, 1).speed);
+  });
+
+  it("never gains energy from sliding", () => {
+    let s = cruising;
+    const total = (v: VehicleState): number => Math.hypot(v.speed, v.slide ?? 0);
+    for (let i = 0; i < 240; i += 1) {
+      const next = stepVehicle(s, { ...NEUTRAL_INPUT, steer: i < 60 ? 1 : -1, handbrake: i < 120 }, DT);
+      expect(total(next)).toBeLessThanOrEqual(total(s) + 1e-9);
+      s = next;
+    }
+  });
+});
+
+describe("stepVehicle: the ground under the tyres", () => {
+  const on = (ground: Ground, state: VehicleState, input: VehicleInput, seconds: number): VehicleState => {
+    let s = state;
+    for (let i = 0; i < Math.round(seconds / DT); i += 1) s = stepVehicle(s, input, DT, ground);
+    return s;
+  };
+  const cruising: VehicleState = { ...REST_STATE, speed: 25 };
+
+  it("drives on asphalt when no ground is given (existing calls unchanged)", () => {
+    let a: VehicleState = REST_STATE;
+    let b: VehicleState = REST_STATE;
+    for (let i = 0; i < 300; i += 1) {
+      const input = { ...FULL_THROTTLE, steer: i < 150 ? 0.6 : -1, handbrake: i > 200 && i < 240 };
+      a = stepVehicle(a, input, DT);
+      b = stepVehicle(b, input, DT, "asphalt");
+    }
+    expect(b).toEqual(a);
+  });
+
+  it("slows the car on grass compared with asphalt, from the same start", () => {
+    const road = on("asphalt", cruising, FULL_THROTTLE, 3);
+    const grass = on("grass", cruising, FULL_THROTTLE, 3);
+    expect(grass.speed).toBeLessThan(road.speed - 5);
+    expect(Math.abs(grass.z)).toBeLessThan(Math.abs(road.z));
+    // Coasting, grass drags the car down much sooner.
+    expect(on("grass", cruising, NEUTRAL_INPUT, 2).speed).toBeLessThan(on("asphalt", cruising, NEUTRAL_INPUT, 2).speed - 3);
+  });
+
+  it("gives a clearly lower top speed on grass", () => {
+    const road = on("asphalt", REST_STATE, FULL_THROTTLE, 40).speed;
+    const grass = on("grass", REST_STATE, FULL_THROTTLE, 40).speed;
+    expect(grass).toBeLessThan(road * 0.7);
+    expect(grass).toBeGreaterThan(12); // still drivable
+    expect(on("sidewalk", REST_STATE, FULL_THROTTLE, 40).speed).toBeGreaterThan(road * 0.9);
+  });
+
+  it("pulls away less hard on grass", () => {
+    expect(on("grass", REST_STATE, FULL_THROTTLE, 1).speed).toBeLessThan(on("asphalt", REST_STATE, FULL_THROTTLE, 1).speed);
+  });
+
+  it("brakes less hard on grass", () => {
+    const road = on("asphalt", cruising, FULL_BRAKE, 0.5).speed;
+    const grass = on("grass", cruising, FULL_BRAKE, 0.5).speed;
+    expect(grass).toBeGreaterThan(road);
+  });
+
+  it("grips less on grass: a hard turn turns the car less and makes it slide", () => {
+    const turn = { ...NEUTRAL_INPUT, throttle: 0.5, steer: 1 };
+    const road = on("asphalt", cruising, turn, 1.5);
+    const grass = on("grass", cruising, turn, 1.5);
+    expect(Math.abs(road.slide ?? 0)).toBe(0);
+    expect(Math.abs(grass.slide ?? 0)).toBeGreaterThan(0.5);
+    expect(Math.abs(grass.heading)).toBeLessThan(Math.abs(road.heading));
+  });
+
+  it("lets a handbrake slide run on longer on grass", () => {
+    const flick = on("asphalt", cruising, { ...NEUTRAL_INPUT, steer: 1, handbrake: true }, 0.5);
+    const road = on("asphalt", flick, NEUTRAL_INPUT, 0.5);
+    const grass = on("grass", flick, NEUTRAL_INPUT, 0.5);
+    expect(Math.abs(grass.slide ?? 0)).toBeGreaterThan(Math.abs(road.slide ?? 0));
+  });
+
+  it("has asphalt as the neutral reference in the grip table", () => {
+    expect(GROUND_GRIP.asphalt).toEqual({ engine: 1, brake: 1, rolling: 0, cornering: 1, tyreGrip: 1 });
+    expect(GROUND_GRIP.grass.tyreGrip).toBeLessThan(GROUND_GRIP.grass.cornering);
   });
 });

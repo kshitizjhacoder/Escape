@@ -1,6 +1,7 @@
 import { defineConfig, devices } from "@playwright/test";
 
-const PORT = 5173;
+// ESCAPE_PORT (default 5173) must match the dev server's port in vite.config.ts.
+const PORT = Number(process.env.ESCAPE_PORT) || 5173;
 
 export default defineConfig({
   testDir: "tests/e2e",
@@ -30,7 +31,7 @@ export default defineConfig({
     command: "npm run dev",
     // Serve on this computer only, so the tests do not depend on the Wi-Fi. The phone tests
     // open the controller page from a second (emulated phone) browser on the same machine.
-    env: { ESCAPE_HOST: "127.0.0.1" },
+    env: { ESCAPE_HOST: "127.0.0.1", ESCAPE_PORT: String(PORT) },
     url: `http://127.0.0.1:${PORT}/`,
     reuseExistingServer: true,
     timeout: 60_000,

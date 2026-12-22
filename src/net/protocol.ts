@@ -1,3 +1,4 @@
+import { type Indicator, INDICATORS } from "../vehicle/TurnSignal";
 /**
  * Messages between the game page (host), the phone (controller) and the local server.
  * Shared by all three, so a change here is checked everywhere by the type checker.
@@ -26,7 +27,23 @@ export const PAIRING = {
   lockoutMs: 60_000,
   /** Largest message accepted from a phone or game page, in bytes (WebRTC setup messages are the largest). */
   maxMessageBytes: 8192,
+  /**
+   * When a paired phone's connection drops, the server keeps its place in the game this long, in
+   * milliseconds, so the phone can come back with its resume token (screen lock, app switch, a
+   * Wi-Fi blip). Only after this is the phone treated as gone and a new code shown.
+   */
+  resumeGraceMs: 30_000,
+  /** Shortest grace a dev/test game page may ask for with `?phoneGraceMs=` (dev server only). */
+  minResumeGraceMs: 1000,
 } as const;
+
+/** Resume tokens are 24 random bytes written as 48 hex characters (192 bits). */
+const RESUME_TOKEN_PATTERN = /^[0-9a-f]{48}$/;
+
+/** True for a well-formed resume token. */
+export function isResumeToken(value: unknown): value is string {
+  return typeof value === "string" && RESUME_TOKEN_PATTERN.test(value);
+}
 
 /** Driving input timing (design doc, Section 2.7). */
 export const INPUT = {
@@ -65,15 +82,43 @@ export type Signal =
       readonly sdpMLineIndex: number | null;
     };
 
-/** The phone's controls. Steering -1 (full left) to 1 (full right); throttle and brake 0 to 1. */
+/**
+ * The phone's controls. Steering -1 (full left) to 1 (full right); throttle and brake 0 to 1.
+ * `horn`, `lights` and `engine` are buttons, true while held; the game switches the headlights
+ * each time the lights button goes down, and the ignition each time the engine button goes down.
+ * `indicator` is the phone's turn signal ("off", "left" or "right"); the phone runs the signal
+ * itself and sends its state.
+ * `shiftUp` and `shiftDown` are the gear buttons, true while held; the game shifts once each
+ * time one goes down. `manual` is true while the phone is in tilt mode, meaning the player
+ * wants the manual gearbox.
+ */
 export interface DriveInput {
   readonly steering: number;
   readonly throttle: number;
   readonly brake: number;
   readonly handbrake: boolean;
+  readonly horn: boolean;
+  readonly lights: boolean;
+  readonly engine: boolean;
+  readonly indicator: Indicator;
+  readonly shiftUp: boolean;
+  readonly shiftDown: boolean;
+  readonly manual: boolean;
 }
 
-export const NEUTRAL_DRIVE: DriveInput = { steering: 0, throttle: 0, brake: 0, handbrake: false };
+export const NEUTRAL_DRIVE: DriveInput = {
+  steering: 0,
+  throttle: 0,
+  brake: 0,
+  handbrake: false,
+  horn: false,
+  lights: false,
+  engine: false,
+  indicator: "off",
+  shiftUp: false,
+  shiftDown: false,
+  manual: false,
+};
 
 /** Shown on the phone when it is refused because it is on another network. */
 export const WIFI_REFUSAL_MESSAGE =
@@ -101,6 +146,12 @@ export type ServerToHost =
     }
   | { readonly type: "locked"; readonly until: number; readonly serverTime: number }
   | { readonly type: "controller-connected" }
+  /**
+   * The phone's connection dropped, but its place is kept for the grace period
+   * (PAIRING.resumeGraceMs) while it reconnects. Followed by "controller-connected" when it is
+   * back, or "controller-disconnected" (and a new code) when the grace period runs out.
+   */
+  | { readonly type: "controller-reconnecting" }
   | { readonly type: "controller-disconnected" }
   | ({ readonly type: "input"; readonly seq: number } & DriveInput)
   | { readonly type: "signal"; readonly signal: Signal }
@@ -115,10 +166,14 @@ export type HostToServer =
 
 // ------------------------------------------------------------------ server → phone
 
-export type RefusalReason = "wifi" | "origin" | "bad-code" | "expired" | "locked" | "busy" | "malformed";
+/** "resume": the resume token is unknown, used up or too old (the game stopped waiting). */
+export type RefusalReason = "wifi" | "origin" | "bad-code" | "expired" | "locked" | "busy" | "malformed" | "resume";
 
 export type ServerToController =
+  /** `token` is the resume token: send it back in a "resume" message to rejoin after a drop. */
   | { readonly type: "paired"; readonly token: string }
+  /** Back in the game after a drop. `token` replaces the old resume token (each works once). */
+  | { readonly type: "resumed"; readonly token: string }
   | {
       readonly type: "refused";
       readonly reason: RefusalReason;
@@ -134,6 +189,8 @@ export type ServerToController =
 
 export type ControllerToServer =
   | { readonly type: "pair"; readonly code: string }
+  /** Rejoin the game after the connection dropped, with the token from "paired" or "resumed". */
+  | { readonly type: "resume"; readonly token: string }
   /** Driving controls. `seq` goes up by one with each message; older messages are ignored. */
   | ({ readonly type: "input"; readonly seq: number } & DriveInput)
   | { readonly type: "signal"; readonly signal: Signal }
@@ -174,10 +231,63 @@ export function clampDrive(input: DriveInput): DriveInput {
     throttle: clamp(input.throttle, 0, 1),
     brake: clamp(input.brake, 0, 1),
     handbrake: input.handbrake,
+    horn: input.horn,
+    lights: input.lights,
+    engine: input.engine,
+    indicator: input.indicator,
+    shiftUp: input.shiftUp,
+    shiftDown: input.shiftDown,
+    manual: input.manual,
   };
 }
 
-const INPUT_KEYS = ["type", "seq", "steering", "throttle", "brake", "handbrake"];
+const INPUT_KEYS = [
+  "type",
+  "seq",
+  "steering",
+  "throttle",
+  "brake",
+  "handbrake",
+  "horn",
+  "lights",
+  "engine",
+  "indicator",
+  "shiftUp",
+  "shiftDown",
+  "manual",
+];
+
+/** Check the driving fields of an input message. Returns them clamped, or null if any is wrong. */
+export function parseDriveFields(record: Record<string, unknown>): DriveInput | null {
+  if (
+    isFiniteNumber(record.steering) &&
+    isFiniteNumber(record.throttle) &&
+    isFiniteNumber(record.brake) &&
+    typeof record.handbrake === "boolean" &&
+    typeof record.horn === "boolean" &&
+    typeof record.lights === "boolean" &&
+    typeof record.engine === "boolean" &&
+    typeof record.shiftUp === "boolean" &&
+    typeof record.shiftDown === "boolean" &&
+    typeof record.manual === "boolean" &&
+    INDICATORS.includes(record.indicator as Indicator)
+  ) {
+    return clampDrive({
+      steering: record.steering,
+      throttle: record.throttle,
+      brake: record.brake,
+      handbrake: record.handbrake,
+      horn: record.horn,
+      lights: record.lights,
+      engine: record.engine,
+      indicator: record.indicator as Indicator,
+      shiftUp: record.shiftUp,
+      shiftDown: record.shiftDown,
+      manual: record.manual,
+    });
+  }
+  return null;
+}
 
 /** True if the object has exactly these keys, no more, no fewer. */
 function hasExactKeys(record: Record<string, unknown>, keys: readonly string[]): boolean {
@@ -259,27 +369,17 @@ export function parseControllerMessage(raw: string): ControllerToServer | null {
   if (record.type === "pair" && keys.length === 2 && keys.includes("code") && isPairingCode(record.code)) {
     return { type: "pair", code: record.code };
   }
+  if (record.type === "resume" && hasExactKeys(record, ["type", "token"]) && isResumeToken(record.token)) {
+    return { type: "resume", token: record.token };
+  }
   if (
     record.type === "input" &&
-    keys.length === INPUT_KEYS.length &&
-    INPUT_KEYS.every((k) => keys.includes(k)) &&
+    hasExactKeys(record, INPUT_KEYS) &&
     Number.isSafeInteger(record.seq) &&
-    (record.seq as number) >= 0 &&
-    isFiniteNumber(record.steering) &&
-    isFiniteNumber(record.throttle) &&
-    isFiniteNumber(record.brake) &&
-    typeof record.handbrake === "boolean"
+    (record.seq as number) >= 0
   ) {
-    return {
-      type: "input",
-      seq: record.seq as number,
-      ...clampDrive({
-        steering: record.steering,
-        throttle: record.throttle,
-        brake: record.brake,
-        handbrake: record.handbrake,
-      }),
-    };
+    const drive = parseDriveFields(record);
+    return drive ? { type: "input", seq: record.seq as number, ...drive } : null;
   }
   return null;
 }

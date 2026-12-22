@@ -6,16 +6,26 @@ import { type Collider, SOLID_BOTTOM_MAX, SOLID_MIN_HEIGHT } from "../physics/Co
  * - `plain`: flat vertex colour (roofs, trims, signs, ground).
  * - `punched`: wall with punched windows (houses, flats, offices, sheds).
  * - `glass`: glass curtain wall with mullions (towers, shop fronts).
+ * - `leaf`: foliage (tree crowns, palm fronds).
+ * - `bark`: bark and painted metal (tree trunks, lamp posts).
+ * - `glow`: lamp bulbs, which light up at night.
+ * - `grass`: lawns, park grass and grass verges (only in residential blocks and parks).
  */
-export type Surface = "plain" | "punched" | "glass";
-export const SURFACES: readonly Surface[] = ["plain", "punched", "glass"];
+export type Surface = "plain" | "punched" | "glass" | "leaf" | "bark" | "glow" | "grass";
+export const SURFACES: readonly Surface[] = ["plain", "punched", "glass", "leaf", "bark", "glow", "grass"];
 
-/** A window pattern on a wall: one texture tile per `cellWidth` × `floorHeight` metres. */
+/**
+ * A repeating texture on a part: one texture tile per `cellWidth` × `floorHeight` metres.
+ * For walls that is one window bay of one floor.
+ */
 export interface Facade {
-  readonly surface: "punched" | "glass";
+  readonly surface: Exclude<Surface, "plain">;
   readonly cellWidth: number;
   readonly floorHeight: number;
 }
+
+/** Where one part's vertices lie in each surface: [first, end) vertex indices (empty if first equals end). */
+export type VertexRanges = Readonly<Record<Surface, readonly [number, number]>>;
 
 type V3 = readonly [number, number, number];
 type UV = readonly [number, number];
@@ -48,10 +58,23 @@ export class GeometryBuilder {
    */
   readonly colliders: Collider[] = [];
 
+  /** When false, parts are drawn but not recorded as solid (their outline is added elsewhere). */
+  collide = true;
+
+  /**
+   * Where each street tree or lamp of a block lies in the vertex arrays, in the order they were
+   * built (filled by `buildBlockGeometry`), so one can be moved later, e.g. knocked over.
+   */
+  readonly furnitureRanges: VertexRanges[] = [];
+
   private readonly buffers: Record<Surface, Buffers> = {
     plain: emptyBuffers(),
     punched: emptyBuffers(),
     glass: emptyBuffers(),
+    leaf: emptyBuffers(),
+    bark: emptyBuffers(),
+    glow: emptyBuffers(),
+    grass: emptyBuffers(),
   };
   private ox = 0;
   private oy = 0;
@@ -110,9 +133,13 @@ export class GeometryBuilder {
     this.quad(side, p(x1, y0, z1), p(x1, y0, z0), p(x1, y1, z0), p(x1, y1, z1), ud, vd); // right (+X)
     this.quad(side, p(x0, y0, z0), p(x0, y0, z1), p(x0, y1, z1), p(x0, y1, z0), ud, vd); // left (-X)
 
-    // The top is a plain roof, a little darker than the walls.
-    if (facade) this.setColour(hex, 0.78);
-    this.quad("plain", p(x0, y1, z1), p(x1, y1, z1), p(x1, y1, z0), p(x0, y1, z0), 0, 0);
+    // A building's top is a plain roof, a little darker than the walls. Other textures carry on over the top.
+    if (facade?.surface === "punched" || facade?.surface === "glass") {
+      this.setColour(hex, 0.78);
+      this.quad("plain", p(x0, y1, z1), p(x1, y1, z1), p(x1, y1, z0), p(x0, y1, z0), 0, 0);
+    } else {
+      this.quad(side, p(x0, y1, z1), p(x1, y1, z1), p(x1, y1, z0), p(x0, y1, z0), uw, ud);
+    }
   }
 
   /** A pitched roof on `y0`, `h` tall. The ridge runs along X (gable ends face ±X) or along Z (gable ends face ±Z). */
@@ -157,8 +184,18 @@ export class GeometryBuilder {
     this.tri("plain", p(x0, y0, z0), p(x0, y0, z1), apex);
   }
 
-  /** A faceted cylinder (or cone, if `rTop` is 0) standing on `y0`. */
-  cylinder(cx: number, y0: number, cz: number, rBottom: number, rTop: number, h: number, hex: number, segments = 10): void {
+  /** A faceted cylinder (or cone, if `rTop` is 0) standing on `y0`. A texture wraps round it if given. */
+  cylinder(
+    cx: number,
+    y0: number,
+    cz: number,
+    rBottom: number,
+    rTop: number,
+    h: number,
+    hex: number,
+    segments = 10,
+    facade?: Facade,
+  ): void {
     if (this.isSolid(y0, h)) {
       const [x, , z] = this.point(cx, 0, cz);
       this.colliders.push({ kind: "circle", x, z, r: Math.max(rBottom, rTop) });
@@ -170,18 +207,39 @@ export class GeometryBuilder {
       return this.point(cx + r * Math.sin(a), y, cz + r * Math.cos(a));
     };
     const top = this.point(cx, y1, cz);
+    const s: Surface = facade ? facade.surface : "plain";
+    // Texture repeats: round the widest ring, and up the side (measured along the slope).
+    const around = facade ? Math.max(1, Math.round((2 * Math.PI * Math.max(rBottom, rTop)) / facade.cellWidth)) : 0;
+    const up = facade ? Math.max(1, Math.round(Math.hypot(h, rBottom - rTop) / facade.floorHeight)) : 0;
     for (let i = 0; i < segments; i += 1) {
       const bl = ring(rBottom, y0, i);
       const br = ring(rBottom, y0, i + 1);
+      const u0 = (i / segments) * around;
+      const u1 = ((i + 1) / segments) * around;
       if (rTop > 0) {
         const tr = ring(rTop, y1, i + 1);
         const tl = ring(rTop, y1, i);
-        this.quad("plain", bl, br, tr, tl, 0, 0);
-        this.tri("plain", top, tl, tr);
+        this.tri(s, bl, br, tr, [u0, 0], [u1, 0], [u1, up]);
+        this.tri(s, bl, tr, tl, [u0, 0], [u1, up], [u0, up]);
+        this.tri(s, top, tl, tr, [(u0 + u1) / 2, up + 0.5], [u0, up], [u1, up]);
       } else {
-        this.tri("plain", bl, br, top);
+        this.tri(s, bl, br, top, [u0, 0], [u1, 0], [(u0 + u1) / 2, up]);
       }
     }
+  }
+
+  /** How many vertices each surface has so far. Take one before and one after a part to know where it lies. */
+  mark(): Record<Surface, number> {
+    const counts = {} as Record<Surface, number>;
+    for (const s of SURFACES) counts[s] = this.vertexCount(s);
+    return counts;
+  }
+
+  /** The vertices written per surface since `start` (a `mark()`), as [first, end) vertex indices. */
+  rangesSince(start: Readonly<Record<Surface, number>>): VertexRanges {
+    const ranges = {} as Record<Surface, readonly [number, number]>;
+    for (const s of SURFACES) ranges[s] = [start[s], this.vertexCount(s)];
+    return ranges;
   }
 
   /** Number of vertices written for a surface (three per triangle). */
@@ -238,7 +296,7 @@ export class GeometryBuilder {
 
   /** True for parts the car can hit: tall enough, and starting low enough. */
   private isSolid(y0: number, h: number): boolean {
-    return h >= SOLID_MIN_HEIGHT && this.oy + y0 < SOLID_BOTTOM_MAX;
+    return this.collide && h >= SOLID_MIN_HEIGHT && this.oy + y0 < SOLID_BOTTOM_MAX;
   }
 
   private point(x: number, y: number, z: number): V3 {

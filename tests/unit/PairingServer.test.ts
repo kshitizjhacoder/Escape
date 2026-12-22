@@ -22,17 +22,19 @@ interface Harness {
 const open: WebSocket[] = [];
 let harness: Harness | null = null;
 
-async function start(): Promise<Harness> {
+async function start(secure = false, resumeGraceMs?: number): Promise<Harness> {
   const http = createServer((_req, res) => res.end("ok"));
   await new Promise<void>((resolve) => http.listen(0, "127.0.0.1", resolve));
   const port = (http.address() as AddressInfo).port;
   const link = attachPairingServer(http, {
     lan: LOOPBACK,
     port,
+    secure,
+    ...(resumeGraceMs === undefined ? {} : { resumeGraceMs }),
     clientAddress: (request: IncomingMessage) =>
       (request.headers["x-test-from"] as string | undefined) ?? normalizeAddress(request.socket.remoteAddress),
   });
-  harness = { http, link, port, origin: `http://127.0.0.1:${port}` };
+  harness = { http, link, port, origin: `${secure ? "https" : "http"}://127.0.0.1:${port}` };
   return harness;
 }
 
@@ -142,6 +144,17 @@ describe("phone-link server", () => {
     expect(pairing.expiresAt as number).toBeGreaterThan(pairing.serverTime as number);
   });
 
+  it("uses https in the address, QR link and allowed Origin when the game is served over https", async () => {
+    const h = await start(true);
+    expect(h.link.baseAddress).toBe(`https://127.0.0.1:${h.port}/`);
+    const host = await connect(h, "host");
+    const pairing = await host.next("pairing");
+    expect(pairing.address).toBe(`https://127.0.0.1:${h.port}/`);
+    expect(pairing.controllerUrl).toBe(`https://127.0.0.1:${h.port}/controller.html?code=${pairing.code as string}`);
+    // The plain-http origin is a different page now, so it is refused.
+    expect(await refusedStatus(h, "controller", { origin: `http://127.0.0.1:${h.port}` })).toBe(403);
+  });
+
   it("pairs a phone with the code and tells the game page", async () => {
     const h = await start();
     const host = await connect(h, "host");
@@ -226,7 +239,8 @@ describe("phone-link server", () => {
   });
 
   it("gives the game page a new code when the phone disconnects", async () => {
-    const h = await start();
+    // No reconnect grace period here (0): the phone's place is freed at once.
+    const h = await start(false, 0);
     const host = await connect(h, "host");
     const first = await host.next("pairing");
     const phone = await connect(h, "controller");
@@ -287,13 +301,20 @@ describe("driving input through the server", () => {
     throttle: 0,
     brake: 0,
     handbrake: false,
+    horn: false,
+    lights: false,
+    engine: false,
+    indicator: "off",
+    shiftUp: false,
+    shiftDown: false,
+    manual: false,
     ...fields,
   });
 
   it("passes the phone's controls to the game page, clamped", async () => {
     const { host, phone } = await pairedPair();
     phone.send(drive(1, { steering: -0.6, throttle: 5 }));
-    expect(await host.next("input")).toEqual({ type: "input", seq: 1, steering: -0.6, throttle: 1, brake: 0, handbrake: false });
+    expect(await host.next("input")).toEqual({ type: "input", seq: 1, steering: -0.6, throttle: 1, brake: 0, handbrake: false, horn: false, lights: false, engine: false, indicator: "off", shiftUp: false, shiftDown: false, manual: false });
   });
 
   it("drops stale and repeated messages (sequence number not higher than the last)", async () => {
@@ -311,7 +332,7 @@ describe("driving input through the server", () => {
   it("drops malformed messages from a paired phone without dropping the phone", async () => {
     const { host, phone } = await pairedPair();
     phone.send("{bad json");
-    phone.send({ type: "input", seq: 1, steering: "left", throttle: 0, brake: 0, handbrake: false });
+    phone.send({ type: "input", seq: 1, steering: "left", throttle: 0, brake: 0, handbrake: false, horn: false, lights: false, engine: false, indicator: "off", shiftUp: false, shiftDown: false, manual: false });
     phone.send({ type: "pair", code: "123456" });
     phone.send(drive(2, { throttle: 1 }));
     expect(await host.next("input")).toMatchObject({ throttle: 1 });

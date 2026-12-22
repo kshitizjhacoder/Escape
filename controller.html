@@ -33,15 +33,26 @@
       <button id="retry" class="controller__button controller__button--secondary" type="button" hidden>Try again</button>
     </main>
 
-    <!-- Driving controls, shown once the phone is paired. Hold the phone sideways. -->
+    <!--
+      Driving controls, shown once the phone is paired. Hold the phone sideways.
+      WHEEL mode: steering wheel on the left, buttons and pedals on the right.
+      TILT mode (the phone is the wheel): the wheel area is hidden and the thumbs get the pedals:
+      BRAKE under the left thumb with shift DOWN above it, GAS under the right thumb with shift UP
+      above it; the other buttons and HANDBRAKE sit in the middle (see controller.css).
+    -->
     <section id="controls" class="controls" hidden>
       <div class="controls__bar">
         <span id="link-dot" class="controls__dot" aria-hidden="true"></span>
         <span id="link-text" class="controls__link">Connected</span>
+        <div class="controls__mode" role="group" aria-label="Steering mode">
+          <button id="mode-wheel" class="controls__mode-btn" type="button" aria-pressed="true">WHEEL</button>
+          <button id="mode-tilt" class="controls__mode-btn" type="button" aria-pressed="false">TILT</button>
+        </div>
+        <button id="tilt-centre" class="controls__small controls__small--centre" type="button" hidden>CENTRE</button>
         <button id="fullscreen" class="controls__small" type="button">Full screen</button>
       </div>
 
-      <div id="steer-pad" class="controls__steer" aria-label="Steering: drag left or right">
+      <div id="steer-pad" class="controls__steer" aria-label="Steering">
         <svg id="steer-wheel" class="controls__wheel" viewBox="-100 -100 200 200" aria-hidden="true">
           <circle r="86" fill="none" stroke="#2b333d" stroke-width="22" />
           <circle r="86" fill="none" stroke="#3b4652" stroke-width="4" />
@@ -50,17 +61,43 @@
           <rect x="-9" y="0" width="18" height="76" rx="9" fill="#2b333d" />
           <circle r="26" fill="#1c232b" stroke="#3b4652" stroke-width="3" />
         </svg>
-        <p class="controls__hint">Drag left / right to steer</p>
+        <p id="steer-hint" class="controls__hint">Drag left / right to steer</p>
+        <p id="steer-message" class="controls__message" role="status" hidden></p>
       </div>
 
       <div class="controls__pedals">
+        <div class="controls__aux-row">
+          <div id="btn-signal-left" class="controls__aux controls__aux--signal" role="button" aria-label="Left turn signal">&#9664;</div>
+          <div id="btn-engine" class="controls__aux controls__aux--engine" role="button" aria-label="Engine on or off">ENGINE</div>
+          <div id="btn-lights" class="controls__aux controls__aux--lights" role="button" aria-label="Headlights on or off">LIGHTS</div>
+          <div id="btn-horn" class="controls__aux controls__aux--horn" role="button" aria-label="Horn">HORN</div>
+          <div id="btn-signal-right" class="controls__aux controls__aux--signal" role="button" aria-label="Right turn signal">&#9654;</div>
+        </div>
+        <div class="controls__tilt-info">
+          <div id="tilt-meter" class="controls__meter" aria-hidden="true" hidden><span id="tilt-meter-fill" class="controls__meter-fill"></span></div>
+          <p class="controls__tilt-hint">Tilt to steer · &minus; / + change gear</p>
+        </div>
         <div id="btn-handbrake" class="controls__handbrake" role="button" aria-label="Handbrake">HANDBRAKE</div>
+        <div id="btn-shift-down" class="controls__shift controls__shift--down" role="button" aria-label="Shift down">
+          <span class="controls__shift-sign">&minus;</span><span class="controls__shift-word">DOWN</span>
+        </div>
+        <div id="btn-shift-up" class="controls__shift controls__shift--up" role="button" aria-label="Shift up">
+          <span class="controls__shift-sign">+</span><span class="controls__shift-word">UP</span>
+        </div>
         <div class="controls__pedal-row">
           <div id="pedal-brake" class="controls__pedal controls__pedal--brake" role="button" aria-label="Brake">BRAKE</div>
           <div id="pedal-gas" class="controls__pedal controls__pedal--gas" role="button" aria-label="Accelerate">GAS</div>
         </div>
       </div>
     </section>
+    <!-- Shown over the controls while the connection to the game dropped and the phone reconnects. -->
+    <div id="reconnecting" class="reconnecting" role="status" aria-live="polite" hidden>
+      <div class="reconnecting__box">
+        <span class="reconnecting__spinner" aria-hidden="true"></span>
+        <p class="reconnecting__title">Reconnecting…</p>
+        <p class="reconnecting__text">Controls are released. The car is in neutral until the phone is back.</p>
+      </div>
+    </div>
     <script type="module" src="/controller/main.ts"></script>
   </body>
 </html>

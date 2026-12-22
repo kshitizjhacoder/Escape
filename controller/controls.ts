@@ -23,7 +23,17 @@ export type InputMessage = { readonly type: "input"; readonly seq: number } & Dr
 
 function same(a: DriveInput, b: DriveInput): boolean {
   return (
-    a.steering === b.steering && a.throttle === b.throttle && a.brake === b.brake && a.handbrake === b.handbrake
+    a.steering === b.steering &&
+    a.throttle === b.throttle &&
+    a.brake === b.brake &&
+    a.handbrake === b.handbrake &&
+    a.horn === b.horn &&
+    a.lights === b.lights &&
+    a.engine === b.engine &&
+    a.indicator === b.indicator &&
+    a.shiftUp === b.shiftUp &&
+    a.shiftDown === b.shiftDown &&
+    a.manual === b.manual
   );
 }
 

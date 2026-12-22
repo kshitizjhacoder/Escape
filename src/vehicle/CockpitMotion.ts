@@ -56,8 +56,33 @@ export function needleAngle(fraction: number): number {
   return sweep - clamp(fraction, 0, 1) * 2 * sweep;
 }
 
-/** Number of pretend gears used by the rev counter. */
-const TACH_GEARS = 5;
+/** Number of pretend gears used by the rev counter and the gear display. */
+export const TACH_GEARS = 5;
+
+/** Speed from m/s to whole km/h, as the speedometer shows it (reverse reads as positive). */
+export function toKmh(speed: number): number {
+  return Math.round(Math.abs(speed) * 3.6);
+}
+
+/** Speedometer needle position from 0 to 1, for a dial reading 0 to `GameConfig.cockpit.speedoMaxKmh`. */
+export function speedoFraction(speed: number): number {
+  return clamp((Math.abs(speed) * 3.6) / GameConfig.cockpit.speedoMaxKmh, 0, 1);
+}
+
+/** Below this speed (m/s) the car counts as standing still for the gear display. */
+const STANDSTILL = 0.3;
+
+/**
+ * Gear shown on the dashboard. There is no real gearbox: the gear follows the same speed
+ * bands as the rev counter. "R" while reversing; at a standstill "N", or "1" with the
+ * throttle pressed.
+ */
+export function gearFor(speed: number, maxSpeed: number, throttle: number): string {
+  if (speed < -STANDSTILL) return "R";
+  if (Math.abs(speed) < STANDSTILL) return throttle > 0 ? "1" : "N";
+  const band = clamp(speed / maxSpeed, 0, 1) * TACH_GEARS;
+  return String(Math.min(TACH_GEARS, Math.floor(band) + 1));
+}
 
 /**
  * Rev-counter reading from 0 to 1. There is no gearbox yet, so this pretends there are

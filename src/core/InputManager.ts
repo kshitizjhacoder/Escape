@@ -13,6 +13,15 @@ const GAME_KEYS = new Set([
   "Space",
   "KeyR",
   "KeyC",
+  "KeyH",
+  "KeyL",
+  "KeyN",
+  "KeyQ",
+  "KeyE",
+  "KeyI",
+  "KeyV",
+  "KeyX",
+  "KeyZ",
 ]);
 
 /**
@@ -23,6 +32,8 @@ const GAME_KEYS = new Set([
 export class InputManager {
   private readonly held = new Set<string>();
   private resetRequested = false;
+  /** Keys pressed since they were last asked about (for toggles: L lights, N night, I ignition). */
+  private readonly pressed = new Set<string>();
 
   constructor(private readonly target: Window) {
     target.addEventListener("keydown", this.handleKeyDown);
@@ -49,6 +60,48 @@ export class InputManager {
     return this.held.has("KeyC");
   }
 
+  /** True while H is held: the horn sounds. */
+  isHornHeld(): boolean {
+    return this.held.has("KeyH");
+  }
+
+  /** True once per press of L (headlights on or off). */
+  consumeLightsToggle(): boolean {
+    return this.pressed.delete("KeyL");
+  }
+
+  /** True once per press of I (ignition: engine on or off). */
+  consumeIgnitionToggle(): boolean {
+    return this.pressed.delete("KeyI");
+  }
+
+  /** True once per press of V (chase view or cockpit view). */
+  consumeViewToggle(): boolean {
+    return this.pressed.delete("KeyV");
+  }
+
+  /** True once per press of N (day or night). */
+  consumeNightToggle(): boolean {
+    return this.pressed.delete("KeyN");
+  }
+
+  /** "left" once per press of Q, "right" once per press of E (turn signals), else null. */
+  consumeSignalPress(): "left" | "right" | null {
+    if (this.pressed.delete("KeyQ")) return "left";
+    if (this.pressed.delete("KeyE")) return "right";
+    return null;
+  }
+
+  /** True once per press of X (shift up; the first press switches to the manual gearbox). */
+  consumeShiftUp(): boolean {
+    return this.pressed.delete("KeyX");
+  }
+
+  /** True once per press of Z (shift down; the first press switches to the manual gearbox). */
+  consumeShiftDown(): boolean {
+    return this.pressed.delete("KeyZ");
+  }
+
   /** True once per press of R. Reading it clears the request. */
   consumeResetRequest(): boolean {
     const requested = this.resetRequested;
@@ -61,6 +114,7 @@ export class InputManager {
     this.target.removeEventListener("keyup", this.handleKeyUp);
     this.target.removeEventListener("blur", this.handleBlur);
     this.held.clear();
+    this.pressed.clear();
   }
 
   private isHeld(...codes: string[]): boolean {
@@ -74,6 +128,7 @@ export class InputManager {
     if (event.code === "KeyR" && !event.repeat) {
       this.resetRequested = true;
     }
+    if (!event.repeat) this.pressed.add(event.code);
     this.held.add(event.code);
   };
 

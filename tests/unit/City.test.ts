@@ -7,8 +7,10 @@ import {
   BLOCK,
   blockCentre,
   blockOf,
+  FEATURED_PARKS,
   footprintOf,
   INNER_HALF,
+  isPark,
   isOnRoad,
   LOT_DEPTH,
   LOT_GROUND,
@@ -19,7 +21,8 @@ import {
   SIDEWALK,
   zoneOf,
 } from "../../src/world/CityLayout";
-import { buildBlockGeometry, CityWorld, snapToBlock } from "../../src/world/CityWorld";
+import { buildBlockGeometry, CityWorld, parkTreeSpots, placeFurniture, snapToBlock } from "../../src/world/CityWorld";
+import { PARK_PATH_HALF } from "../../src/world/Ground";
 import { GeometryBuilder, SURFACES } from "../../src/world/GeometryBuilder";
 import { seededRandom } from "../../src/world/Random";
 
@@ -194,8 +197,9 @@ describe("block layout", () => {
     expect(c.lots.map((l) => l.design.id)).not.toEqual(a.lots.map((l) => l.design.id));
   });
 
-  it("fills every block with buildings along its streets", () => {
+  it("fills every block that is not a park with buildings along its streets", () => {
     for (const [bi, bj] of sample) {
+      if (isPark(SEED, bi, bj)) continue;
       expect(planBlock(SEED, bi, bj).lots.length, `block ${bi},${bj}`).toBeGreaterThanOrEqual(6);
     }
   });
@@ -253,6 +257,39 @@ describe("block layout", () => {
       for (const lot of planBlock(SEED, bi, bj).lots) counts.set(lot.design.id, (counts.get(lot.design.id) ?? 0) + 1);
     }
     expect([...counts.keys()].sort((a, b) => a - b)).toEqual(BUILDING_DESIGNS.map((d) => d.id));
+  });
+
+  it("makes some blocks parks: no buildings, a lawn with paths, and trees off the paths", () => {
+    const parks = sample.filter(([bi, bj]) => isPark(SEED, bi, bj));
+    expect(parks.length).toBeGreaterThan(3);
+    expect(parks.length).toBeLessThan(sample.length / 4);
+    // Never downtown round the start, and always one just ahead of it on the left.
+    for (let bi = -2; bi <= 1; bi += 1) for (let bj = -2; bj <= 2; bj += 1) expect(isPark(SEED, bi, bj)).toBe(false);
+    expect(parks).toContainEqual([...FEATURED_PARKS[0]!]);
+    for (const [bi, bj] of parks) {
+      const plan = planBlock(SEED, bi, bj);
+      expect(plan.park).toBe(true);
+      expect(plan.lots).toHaveLength(0);
+      const trees = parkTreeSpots(SEED, bi, bj);
+      expect(trees.length).toBeGreaterThanOrEqual(10);
+      for (const t of trees) {
+        expect(Math.min(Math.abs(t.x), Math.abs(t.z))).toBeGreaterThan(PARK_PATH_HALF + 1);
+        expect(Math.max(Math.abs(t.x), Math.abs(t.z))).toBeLessThan(LOT_HALF - 2);
+      }
+      // The park trees are furniture like the street trees: solid, and can be knocked over.
+      const furniture = placeFurniture(SEED, plan);
+      expect(furniture.filter((f) => f.spot.side === -1)).toHaveLength(trees.length);
+      expect(buildBlockGeometry(plan, furniture).vertexCount("grass")).toBeGreaterThan(0);
+    }
+  });
+
+  it("draws grass only in residential blocks and parks", () => {
+    for (const [bi, bj] of sample.slice(0, 80)) {
+      const plan = planBlock(SEED, bi, bj);
+      const grass = buildBlockGeometry(plan).vertexCount("grass");
+      if (plan.park || plan.zone === "residential") expect(grass).toBeGreaterThan(0);
+      else expect(grass).toBe(0);
+    }
   });
 
   it("puts tall buildings downtown and low ones in residential streets", () => {

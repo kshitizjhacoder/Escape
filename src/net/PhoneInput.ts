@@ -1,4 +1,5 @@
 import { NEUTRAL_INPUT, type VehicleInput } from "../vehicle/VehiclePhysics";
+import type { Indicator } from "../vehicle/TurnSignal";
 import { type DriveInput, INPUT } from "./protocol";
 
 /**
@@ -23,6 +24,41 @@ export class PhoneInput {
   /** True while the phone's last message is recent enough to trust. */
   isFresh(now: number): boolean {
     return this.latest !== null && now - this.receivedAt <= INPUT.neutralTimeoutMs;
+  }
+
+  /**
+   * The phone's buttons (horn, lights, engine, gear shift), its turn signal and whether it wants
+   * the manual gearbox; all released / off if the phone is silent.
+   */
+  readButtons(now: number): {
+    horn: boolean;
+    lights: boolean;
+    engine: boolean;
+    indicator: Indicator;
+    shiftUp: boolean;
+    shiftDown: boolean;
+    manual: boolean;
+  } {
+    if (!this.isFresh(now) || this.latest === null) {
+      return {
+        horn: false,
+        lights: false,
+        engine: false,
+        indicator: "off",
+        shiftUp: false,
+        shiftDown: false,
+        manual: false,
+      };
+    }
+    return {
+      horn: this.latest.horn,
+      lights: this.latest.lights,
+      engine: this.latest.engine,
+      indicator: this.latest.indicator,
+      shiftUp: this.latest.shiftUp,
+      shiftDown: this.latest.shiftDown,
+      manual: this.latest.manual,
+    };
   }
 
   /** The phone's controls as car input, or neutral if they are missing or too old. */

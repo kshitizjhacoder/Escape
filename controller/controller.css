@@ -178,6 +178,37 @@ body.is-driving {
   color: #cfd9e2;
 }
 
+/* Steering mode switch: WHEEL (drag) or TILT (turn the phone). */
+.controls__mode {
+  display: flex;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  overflow: hidden;
+}
+
+.controls__mode-btn {
+  font: inherit;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  padding: 6px 10px;
+  border: none;
+  background: rgba(255, 255, 255, 0.04);
+  color: #8fa2b4;
+}
+
+.controls__mode-btn[aria-pressed="true"] {
+  background: #2e86de;
+  color: #fff;
+}
+
+.controls__small--centre {
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  border-color: #2e86de;
+  color: #9fd3ff;
+}
+
 .controls__steer {
   grid-area: steer;
   position: relative;
@@ -191,6 +222,65 @@ body.is-driving {
 
 .controls__steer.is-active {
   border-color: rgba(46, 134, 222, 0.6);
+}
+
+/* TILT: the area only shows the steering; a faint blue frame says the sensors drive it. */
+.controls__steer.is-tilt {
+  border-color: rgba(46, 134, 222, 0.35);
+  background: radial-gradient(circle at center, #172331, #10161d);
+}
+
+/* TILT steer bar (middle column in TILT): fills from the centre towards the side being steered. */
+.controls__meter {
+  position: relative;
+  width: min(90%, 260px);
+  height: 8px;
+  margin: 4px auto 0;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.08);
+  pointer-events: none;
+}
+
+.controls__meter[hidden] {
+  display: none;
+}
+
+.controls__meter::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: -3px;
+  width: 2px;
+  height: 14px;
+  margin-left: -1px;
+  background: #8fa2b4;
+}
+
+.controls__meter-fill {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 0;
+  border-radius: 4px;
+  background: #2e86de;
+}
+
+/* Short notes about tilt (needs https, not allowed, no sensor). */
+.controls__message {
+  position: absolute;
+  top: 8px;
+  left: 10px;
+  right: 10px;
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(231, 76, 60, 0.18);
+  color: #ffc2b9;
+  font-size: 13px;
+  line-height: 1.35;
+  text-align: center;
+  pointer-events: none;
 }
 
 .controls__wheel {
@@ -214,8 +304,68 @@ body.is-driving {
 .controls__pedals {
   grid-area: pedals;
   display: grid;
-  grid-template-rows: auto 1fr;
+  grid-template-rows: auto auto 1fr;
   gap: 10px;
+}
+
+.controls__aux-row {
+  display: grid;
+  grid-template-columns: 0.7fr 1fr 1fr 1fr 0.7fr;
+  gap: 8px;
+}
+
+/* Turn signal arrows: dim green outline; while on, the arrow flashes bright green. */
+.controls__aux--signal {
+  font-size: 22px;
+  background: #10261a;
+  border: 2px solid #1f5c38;
+  color: #2f6e48;
+}
+
+.controls__aux--signal.is-on {
+  border-color: #2ecc71;
+}
+
+.controls__aux--signal.is-lit {
+  background: #1f6b3f;
+  color: #8dffb8;
+  box-shadow: 0 0 14px #2ecc71;
+}
+
+.controls__aux {
+  display: grid;
+  place-items: center;
+  min-height: 44px;
+  border-radius: 14px;
+  font-size: 14px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  touch-action: none;
+  transition: transform 0.05s, filter 0.05s;
+}
+
+.controls__aux--lights {
+  background: #12324a;
+  border: 2px solid #2e86de;
+  color: #9fd3ff;
+}
+
+/* Engine start/stop: red, like a push-button starter. */
+.controls__aux--engine {
+  background: #3a1416;
+  border: 2px solid #e74c3c;
+  color: #ffb3aa;
+}
+
+.controls__aux--horn {
+  background: #3b2a10;
+  border: 2px solid #e1a325;
+  color: #ffd27a;
+}
+
+.controls__aux.is-pressed {
+  transform: scale(0.97);
+  filter: brightness(1.6);
 }
 
 .controls__pedal-row {
@@ -262,4 +412,217 @@ body.is-driving {
 .controls__pedal.is-pressed {
   transform: scale(0.97);
   filter: brightness(1.6);
+}
+
+/* ------------------------------------------------------------------ TILT thumb layout */
+
+/*
+ * TILT: the phone is the wheel, so the wheel area is hidden and both thumbs work the pedals.
+ *
+ *   [ bar: link · WHEEL/TILT · CENTRE · Full screen                  ]
+ *   [  − DOWN  ] [ ◀  HORN  ▶ / ENGINE LIGHTS ] [   + UP   ]
+ *   [          ] [ steer bar                  ] [          ]
+ *   [  BRAKE   ] [ HANDBRAKE                  ] [   GAS    ]
+ *
+ * The pedal wrappers use `display: contents`, so their buttons sit straight in this grid.
+ * Shift buttons and the tilt info exist only in TILT.
+ */
+.controls__tilt-info,
+.controls__shift {
+  display: none;
+}
+
+.controls[data-steer="tilt"] {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr) minmax(0, 1fr);
+  grid-template-rows: auto auto auto minmax(0, 1fr);
+  grid-template-areas:
+    "bar   bar  bar"
+    "down  aux  up"
+    "down  info up"
+    "brake hand gas";
+  column-gap: 14px;
+  row-gap: 10px;
+  /* A little more room at the sides, clear of rounded corners and the camera notch. */
+  padding-left: max(16px, calc(env(safe-area-inset-left) + 8px));
+  padding-right: max(16px, calc(env(safe-area-inset-right) + 8px));
+}
+
+.controls[data-steer="tilt"] .controls__steer {
+  display: none;
+}
+
+.controls[data-steer="tilt"] .controls__pedals,
+.controls[data-steer="tilt"] .controls__pedal-row {
+  display: contents;
+}
+
+/* Middle buttons in two rows: ◀ HORN ▶, then ENGINE LIGHTS. */
+.controls[data-steer="tilt"] .controls__aux-row {
+  grid-area: aux;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+}
+
+.controls[data-steer="tilt"] #btn-signal-left {
+  grid-row: 1;
+  grid-column: 1 / 3;
+}
+
+.controls[data-steer="tilt"] #btn-horn {
+  grid-row: 1;
+  grid-column: 3 / 5;
+}
+
+.controls[data-steer="tilt"] #btn-signal-right {
+  grid-row: 1;
+  grid-column: 5 / 7;
+}
+
+.controls[data-steer="tilt"] #btn-engine {
+  grid-row: 2;
+  grid-column: 1 / 4;
+}
+
+.controls[data-steer="tilt"] #btn-lights {
+  grid-row: 2;
+  grid-column: 4 / 7;
+}
+
+.controls[data-steer="tilt"] .controls__tilt-info {
+  grid-area: info;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+.controls__tilt-hint {
+  margin: 0;
+  font-size: 12px;
+  color: #6f8295;
+  text-align: center;
+  pointer-events: none;
+}
+
+.controls[data-steer="tilt"] .controls__handbrake {
+  grid-area: hand;
+  font-size: 17px;
+}
+
+.controls[data-steer="tilt"] #btn-shift-down {
+  grid-area: down;
+}
+
+.controls[data-steer="tilt"] #btn-shift-up {
+  grid-area: up;
+}
+
+.controls[data-steer="tilt"] .controls__pedal--brake {
+  grid-area: brake;
+}
+
+.controls[data-steer="tilt"] .controls__pedal--gas {
+  grid-area: gas;
+}
+
+.controls[data-steer="tilt"] .controls__pedal {
+  font-size: 24px;
+  min-height: 96px;
+}
+
+.controls[data-steer="tilt"] .controls__shift {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-height: 72px;
+  border-radius: 16px;
+  background: #182a40;
+  border: 2px solid #4a8fe0;
+  color: #cfe6ff;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  touch-action: none;
+  transition: transform 0.05s, filter 0.05s;
+}
+
+.controls__shift-sign {
+  font-size: 34px;
+  line-height: 1;
+  pointer-events: none;
+}
+
+.controls__shift-word {
+  font-size: 12px;
+  pointer-events: none;
+}
+
+.controls__shift.is-pressed {
+  transform: scale(0.97);
+  filter: brightness(1.6);
+}
+
+/* TILT held upright: middle buttons on top, then shift buttons, then the pedals at the bottom. */
+@media (orientation: portrait) {
+  .controls[data-steer="tilt"] {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-rows: auto auto auto auto minmax(0, 0.7fr) minmax(0, 1.3fr);
+    grid-template-areas:
+      "bar   bar"
+      "aux   aux"
+      "info  info"
+      "hand  hand"
+      "down  up"
+      "brake gas";
+  }
+}
+
+/* "Reconnecting…" cover over the (released) controls while the link to the game is down. */
+.reconnecting {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(8, 12, 17, 0.78);
+  touch-action: none;
+}
+
+.reconnecting__box {
+  text-align: center;
+  padding: 18px 24px;
+  border-radius: 12px;
+  background: #16202b;
+  border: 1px solid #2f4a66;
+  max-width: 80vw;
+}
+
+.reconnecting__title {
+  margin: 8px 0 4px;
+  font-size: 22px;
+  font-weight: 800;
+  color: #cfe8ff;
+}
+
+.reconnecting__text {
+  margin: 0;
+  font-size: 14px;
+  color: #9fb3c8;
+}
+
+.reconnecting__spinner {
+  display: inline-block;
+  width: 28px;
+  height: 28px;
+  border: 3px solid #2f4a66;
+  border-top-color: #5aaaff;
+  border-radius: 50%;
+  animation: reconnecting-spin 0.9s linear infinite;
+}
+
+@keyframes reconnecting-spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
