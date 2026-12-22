@@ -20,6 +20,8 @@ const GAME_KEYS = new Set([
   "KeyE",
   "KeyI",
   "KeyV",
+  "KeyX",
+  "KeyZ",
 ]);
 
 /**
@@ -88,6 +90,16 @@ export class InputManager {
     if (this.pressed.delete("KeyQ")) return "left";
     if (this.pressed.delete("KeyE")) return "right";
     return null;
+  }
+
+  /** True once per press of X (shift up; the first press switches to the manual gearbox). */
+  consumeShiftUp(): boolean {
+    return this.pressed.delete("KeyX");
+  }
+
+  /** True once per press of Z (shift down; the first press switches to the manual gearbox). */
+  consumeShiftDown(): boolean {
+    return this.pressed.delete("KeyZ");
   }
 
   /** True once per press of R. Reading it clears the request. */

@@ -37,8 +37,14 @@ export interface DebugSnapshot {
   readonly headlights: boolean;
   readonly horn: boolean;
   readonly night: boolean;
-  /** What the dashboard display shows. */
+  /** What the dashboard display shows: the gear actually in use ("R", "N", "1" to "5"). */
   readonly gear: string;
+  /** Gearbox mode: "auto" (default) or "manual" (X / Z, or the phone in tilt mode). */
+  readonly gearbox: "auto" | "manual";
+  /** Engine rpm as the rev counter shows it. */
+  readonly rpm: number;
+  /** True for a moment after a manual shift was refused (too fast for that gear). */
+  readonly shiftDenied: boolean;
   readonly kmh: number;
   /** Sideways slide speed (m/s), the turn signal, car health and crashes. */
   readonly slide: number;

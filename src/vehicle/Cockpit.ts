@@ -117,6 +117,15 @@ const ENGINE_MESSAGE: Record<EngineState, string> = {
   running: "",
 };
 
+/** The manual gearbox's gear and revs, for the display and rev counter (see `Gearbox`). */
+export interface ManualGearReading {
+  readonly gear: string;
+  /** Rev counter position, 0 to 1. */
+  readonly rpmFraction: number;
+  /** A shift was just refused: the display says TOO FAST for a moment. */
+  readonly denied: boolean;
+}
+
 type CabinMaterial = THREE.MeshLambertMaterial | THREE.MeshPhongMaterial;
 
 /** Materials whose texture is laid on by position (`boxUV`), so the grain has the same size everywhere. */
@@ -312,6 +321,8 @@ export class Cockpit {
   /** Counts rev counter updates while cranking, for the needle's flicker. */
   private crankStep = 0;
   private gear = "N";
+  private gearMode: "A" | "M" = "A";
+  private shiftDenied = false;
   private kmh = 0;
   /** Cabin materials and their daytime self-light, dimmed at night. */
   private readonly cabinGlow: [CabinMaterial, number][] = [];
@@ -390,12 +401,18 @@ export class Cockpit {
     this.wheelPivot.rotation.z = -clamp(steer, -1, 1) * GameConfig.cockpit.wheelMaxRotation;
   }
 
-  /** Move the gauge needles and update the gear and speed display, from speed (m/s) and throttle. */
-  setInstruments(speed: number, throttle: number): void {
+  /**
+   * Move the gauge needles and update the gear and speed display, from speed (m/s) and throttle.
+   * With `manual` (the manual gearbox) the gear and the rev counter come from the gearbox;
+   * without it the automatic display works them out from the speed, as always.
+   */
+  setInstruments(speed: number, throttle: number, manual?: ManualGearReading): void {
     const max = GameConfig.vehicle.maxForwardSpeed;
     this.speedNeedle.rotation.z = needleAngle(speedoFraction(speed));
-    this.tachNeedle.rotation.z = needleAngle(this.revFraction(speed, max, throttle));
-    this.gear = gearFor(speed, max, throttle);
+    this.tachNeedle.rotation.z = needleAngle(this.revFraction(speed, max, throttle, manual?.rpmFraction));
+    this.gear = manual ? manual.gear : gearFor(speed, max, throttle);
+    this.gearMode = manual ? "M" : "A";
+    this.shiftDenied = manual?.denied ?? false;
     this.kmh = toKmh(speed);
     this.refreshDisplay();
   }
@@ -424,7 +441,7 @@ export class Cockpit {
   }
 
   /** Rev counter position for the engine state: zero when off, a low flicker while cranking. */
-  private revFraction(speed: number, max: number, throttle: number): number {
+  private revFraction(speed: number, max: number, throttle: number, manualRpm?: number): number {
     if (this.engine === "off") return 0;
     if (this.engine === "cranking") {
       this.crankStep += 1;
@@ -432,11 +449,12 @@ export class Cockpit {
       const jitter = Math.abs(Math.sin(this.crankStep * 12.9898) * 43758.5453) % 1;
       return 0.04 + jitter * 0.1;
     }
-    return tachFraction(speed, max, throttle);
+    return manualRpm ?? tachFraction(speed, max, throttle);
   }
 
   private refreshDisplay(): void {
-    this.display.show({ gear: this.gear, kmh: this.kmh, ...this.indicators, message: ENGINE_MESSAGE[this.engine] });
+    const message = ENGINE_MESSAGE[this.engine] || (this.shiftDenied ? "TOO FAST" : "");
+    this.display.show({ gear: this.gear, gearMode: this.gearMode, kmh: this.kmh, ...this.indicators, message });
   }
 
   // ---------------------------------------------------------------- body

@@ -6,8 +6,8 @@ import { InputManager } from "./core/InputManager";
 import { SceneManager } from "./core/SceneManager";
 import { Cockpit, COCKPIT_LAYER } from "./vehicle/Cockpit";
 import { CarAudio, resumeAudio } from "./vehicle/CarAudio";
-import { tachFraction } from "./vehicle/CockpitMotion";
 import { FuelTank } from "./vehicle/FuelTank";
+import { Gearbox } from "./vehicle/Gearbox";
 import { Headlights } from "./vehicle/Headlights";
 import { Ignition } from "./vehicle/Ignition";
 import { Horn } from "./vehicle/Horn";
@@ -63,6 +63,9 @@ function start(): void {
   // press also starts it (see Ignition). Fuel burns while it runs; an empty tank stalls it.
   const ignition = new Ignition();
   const fuel = new FuelTank();
+  // Automatic by default (the old behaviour). X / Z, or the phone in tilt mode, switch to the
+  // manual gearbox; R goes back to automatic.
+  const gearbox = new Gearbox();
   const fuelLabel = document.getElementById("fuel");
   const fuelBar = document.getElementById("fuel-bar");
   const engineNotice = document.getElementById("engine-notice");
@@ -136,6 +139,10 @@ function start(): void {
   let phoneLightsHeld = false;
   // The phone's engine button switches the ignition each time it goes down.
   let phoneEngineHeld = false;
+  // The phone's UP / DOWN shift each time they go down; its tilt mode asks for the manual gearbox.
+  let phoneShiftUpHeld = false;
+  let phoneShiftDownHeld = false;
+  let phoneManual = false;
   // The phone runs its own turn signal; the game follows it when it changes.
   let phoneIndicator = "off";
   let signalLampWasOn = false;
@@ -170,6 +177,11 @@ function start(): void {
       horn: horn.isOn,
       night: world.isNight,
       gear: cockpit.readout.gear,
+      gearbox: gearbox.mode,
+      rpm: Math.round(
+        gearbox.reading(vehicle.currentState.speed, lastDrive.throttle).rpmFraction * GameConfig.gearbox.tachMaxRpm,
+      ),
+      shiftDenied: gearbox.denied,
       kmh: cockpit.readout.kmh,
       slide: vehicle.currentState.slide ?? 0,
       indicator: signal.state,
@@ -213,6 +225,7 @@ function start(): void {
       health.reset();
       fuel.refill();
       ignition.reset(now);
+      gearbox.reset();
       touching = false;
     }
     const phoneFresh = phoneInput.isFresh(now);
@@ -237,6 +250,31 @@ function start(): void {
     const powered = ignition.running ? wanted : { ...wanted, throttle: 0 };
     const drive = health.wrecked ? { ...powered, throttle: 0, brake: 0 } : powered;
     lastDrive = drive;
+
+    // Gears. In automatic, X / Z (or the phone's UP / DOWN) first switch to manual in the gear
+    // that fits the speed; after that each press shifts once. The phone in tilt mode keeps the
+    // gearbox manual while it stays in tilt mode, and switching it back to the wheel returns to
+    // automatic.
+    const shiftUpKey = input.consumeShiftUp();
+    const shiftDownKey = input.consumeShiftDown();
+    const phoneShiftUp = buttons.shiftUp && !phoneShiftUpHeld;
+    const phoneShiftDown = buttons.shiftDown && !phoneShiftDownHeld;
+    phoneShiftUpHeld = buttons.shiftUp;
+    phoneShiftDownHeld = buttons.shiftDown;
+    if (started) {
+      const v = vehicle.currentState.speed;
+      if (buttons.manual) gearbox.setMode("manual", v);
+      else if (phoneManual) gearbox.setMode("auto", v);
+      if (shiftUpKey || phoneShiftUp) {
+        if (gearbox.mode === "manual") gearbox.shiftUp(v);
+        else gearbox.setMode("manual", v);
+      }
+      if (shiftDownKey || phoneShiftDown) {
+        if (gearbox.mode === "manual") gearbox.shiftDown(v);
+        else gearbox.setMode("manual", v);
+      }
+    }
+    phoneManual = buttons.manual;
 
     // Lights (L or the phone's LIGHTS button), night (N) and horn (H or the phone's HORN button).
     // Key presses are always read, so presses on the linking screen do nothing later.
@@ -288,7 +326,10 @@ function start(): void {
     // and knock down trees and posts that are hit hard enough.
     for (let i = 0; i < (started ? steps : 0); i += 1) {
       const before = vehicle.currentState;
-      const moved = stepVehicle(before, drive, GameConfig.physicsStep, ground);
+      // Manual gearbox: the engine's push and engine braking for this step (automatic: none,
+      // and the physics drives the car exactly as before).
+      const power = gearbox.power(before.speed, drive.throttle, ignition.running);
+      const moved = stepVehicle(before, drive, GameConfig.physicsStep, ground, power);
       const result = resolveCollisions(moved, world.collidersNear(moved.x, moved.z), touching);
       if (result.hit) hits += 1;
       if (result.hit && !touching && result.what && result.impact >= DAMAGE_THRESHOLD) {
@@ -323,10 +364,11 @@ function start(): void {
       }
       // What the tyres are on (asphalt, paving, grass), for grip and tyre sound.
       ground = world.groundAt(after.x, after.z);
+      gearbox.update(GameConfig.physicsStep, after.speed, drive.throttle, ignition.running);
       // Fuel burns with throttle and revs while the engine runs.
       fuel.burn(
         GameConfig.physicsStep,
-        tachFraction(after.speed, GameConfig.vehicle.maxForwardSpeed, drive.throttle),
+        gearbox.reading(after.speed, drive.throttle).rpmFraction,
         drive.throttle,
         ignition.running,
       );
@@ -348,7 +390,15 @@ function start(): void {
     });
     cockpit.setFuel(fuel.fraction);
     cockpit.setEngine(ignition.state);
-    cockpit.setInstruments(vehicle.currentState.speed, drive.throttle);
+    // Gear and revs: from the gearbox in manual, from the speed in automatic.
+    const gearReading = gearbox.reading(vehicle.currentState.speed, drive.throttle);
+    cockpit.setInstruments(
+      vehicle.currentState.speed,
+      drive.throttle,
+      gearbox.mode === "manual"
+        ? { gear: gearReading.gear, rpmFraction: gearReading.rpmFraction, denied: gearbox.denied }
+        : undefined,
+    );
     cockpit.setMapPosition(vehicle.currentState.x, vehicle.currentState.z, vehicle.currentState.heading, now);
 
     // Engine and tyre sounds follow the car; the engine sounds only while it runs (never when
@@ -358,8 +408,8 @@ function start(): void {
       // `running` = the game is live; the ignition drives cranking, running and the run-down.
       running: started,
       ignition: ignition.state,
-      rpmFraction: tachFraction(speed, GameConfig.vehicle.maxForwardSpeed, drive.throttle),
-      gear: cockpit.readout.gear,
+      rpmFraction: gearReading.rpmFraction,
+      gear: gearReading.gear,
       throttle: drive.throttle,
       // No tarmac screech on grass: TyreSound makes the grass slide sound there.
       slide: ground === "grass" ? 0 : (vehicle.currentState.slide ?? 0),
@@ -402,7 +452,7 @@ function start(): void {
       }
     }
 
-    // The exterior: wheels spin and steer, pop-up lamps, brake, reverse and indicator lamps.
+    // The exterior: wheels spin and steer, round headlamps glow, brake, reverse and indicator lamps.
     {
       const v = vehicle.currentState.speed;
       carModel.update(frameSeconds, {

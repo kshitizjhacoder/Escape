@@ -86,6 +86,8 @@ const touch = new TouchControls(
     engine: byId<HTMLElement>("btn-engine"),
     signalLeft: byId<HTMLElement>("btn-signal-left"),
     signalRight: byId<HTMLElement>("btn-signal-right"),
+    shiftUp: byId<HTMLElement>("btn-shift-up"),
+    shiftDown: byId<HTMLElement>("btn-shift-down"),
   },
   (state) => sender.update(state),
 );
@@ -167,8 +169,6 @@ function useWheel(message: string | null): void {
   if (tiltWait !== null) window.clearTimeout(tiltWait);
   tiltWait = null;
   applySteerMode("wheel");
-// TILT was chosen before but this page cannot read the sensors (plain http): say why it is WHEEL.
-if (storedSteerMode() === "tilt" && TiltSteering.support() === "insecure") showSteerMessage(TILT_HTTPS_MESSAGE);
   showSteerMessage(message);
 }
 
@@ -212,6 +212,8 @@ tiltCentre.addEventListener("click", () => {
 });
 
 applySteerMode("wheel");
+// TILT was chosen before but this page cannot read the sensors (plain http): say why it is WHEEL.
+if (storedSteerMode() === "tilt" && TiltSteering.support() === "insecure") showSteerMessage(TILT_HTTPS_MESSAGE);
 // Android and desktop browsers give readings without asking: listen now, and switch to tilt on
 // the first real reading. iOS must ask first (on a tap), so it waits for TILT or Connect.
 if (autoTilt && !TiltSteering.needsPermission()) tilt.listen();

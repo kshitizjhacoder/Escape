@@ -13,9 +13,12 @@ export interface ControlElements {
   readonly engine: HTMLElement;
   readonly signalLeft: HTMLElement;
   readonly signalRight: HTMLElement;
+  /** Gear shift buttons, shown in TILT mode above the pedals (UP over GAS, DOWN over BRAKE). */
+  readonly shiftUp: HTMLElement;
+  readonly shiftDown: HTMLElement;
 }
 
-type Pedal = "gas" | "brake" | "handbrake" | "horn" | "lights" | "engine";
+type Pedal = "gas" | "brake" | "handbrake" | "horn" | "lights" | "engine" | "shiftUp" | "shiftDown";
 
 /** WHEEL: drag a thumb on the steering area. TILT: turn the phone like a steering wheel. */
 export type SteerMode = "wheel" | "tilt";
@@ -28,6 +31,10 @@ export type SteerMode = "wheel" | "tilt";
  *   tilt sensors (`setTiltSteering`) and the wheel area only shows it.
  * - Gas, brake, handbrake, horn, lights and engine are held: pressed while a finger is on them.
  *   (The game switches the headlights, or the ignition, each time that button goes down.)
+ * - In TILT mode the thumbs work the pedals and the gears: BRAKE under the left thumb with
+ *   shift DOWN above it, GAS under the right thumb with shift UP above it. The shift buttons are
+ *   held like the others; the game shifts once each time one goes down. TILT mode also asks the
+ *   game for the manual gearbox (`manual` in the input).
  * - The arrow buttons work the turn signal: tap one to flash that side, tap again to stop.
  *   The signal stops by itself when the wheel comes back after the turn, and the arrow
  *   flashes on the phone while it is on.
@@ -58,6 +65,8 @@ export class TouchControls {
       ["horn", els.horn],
       ["lights", els.lights],
       ["engine", els.engine],
+      ["shiftUp", els.shiftUp],
+      ["shiftDown", els.shiftDown],
     ] as const) {
       el.addEventListener("pointerdown", (event) => this.onPedalDown(event, pedal));
     }
@@ -81,7 +90,19 @@ export class TouchControls {
       if (document.hidden) this.releaseAll();
     });
     // Stop long-press menus and text selection on the controls.
-    for (const el of [els.steerPad, els.gas, els.brake, els.handbrake, els.horn, els.lights, els.engine, els.signalLeft, els.signalRight]) {
+    for (const el of [
+      els.steerPad,
+      els.gas,
+      els.brake,
+      els.handbrake,
+      els.horn,
+      els.lights,
+      els.engine,
+      els.signalLeft,
+      els.signalRight,
+      els.shiftUp,
+      els.shiftDown,
+    ]) {
       el.addEventListener("contextmenu", (event) => event.preventDefault());
     }
   }
@@ -97,6 +118,9 @@ export class TouchControls {
       lights: pedals.has("lights"),
       engine: pedals.has("engine"),
       indicator: this.signal.state,
+      shiftUp: pedals.has("shiftUp"),
+      shiftDown: pedals.has("shiftDown"),
+      manual: this.mode === "tilt",
     };
   }
 
@@ -110,6 +134,10 @@ export class TouchControls {
     this.mode = mode;
     this.steerPointer = null;
     this.steering = 0;
+    // The shift buttons are only shown in TILT mode: let go of any held one.
+    for (const [id, pedal] of this.pedalPointers) {
+      if (pedal === "shiftUp" || pedal === "shiftDown") this.pedalPointers.delete(id);
+    }
     this.els.steerPad.classList.toggle("is-tilt", mode === "tilt");
     this.emit();
   }
@@ -146,9 +174,13 @@ export class TouchControls {
 
   private onPedalDown(event: PointerEvent, pedal: Pedal): void {
     if (!this.enabled) return;
+    if ((pedal === "shiftUp" || pedal === "shiftDown") && this.mode !== "tilt") return;
     event.preventDefault();
     this.pedalPointers.set(event.pointerId, pedal);
-    if ((pedal === "handbrake" || pedal === "lights" || pedal === "engine") && "vibrate" in navigator) navigator.vibrate(25);
+    if ("vibrate" in navigator) {
+      if (pedal === "shiftUp" || pedal === "shiftDown") navigator.vibrate(18);
+      else if (pedal === "handbrake" || pedal === "lights" || pedal === "engine") navigator.vibrate(25);
+    }
     this.emit();
   }
 
@@ -184,6 +216,8 @@ export class TouchControls {
     this.els.horn.classList.toggle("is-pressed", s.horn);
     this.els.lights.classList.toggle("is-pressed", s.lights);
     this.els.engine.classList.toggle("is-pressed", s.engine);
+    this.els.shiftUp.classList.toggle("is-pressed", s.shiftUp);
+    this.els.shiftDown.classList.toggle("is-pressed", s.shiftDown);
     this.els.signalLeft.classList.toggle("is-on", s.indicator === "left");
     this.els.signalRight.classList.toggle("is-on", s.indicator === "right");
     this.flash(s.indicator !== "off");

@@ -26,14 +26,38 @@ export class PhoneInput {
     return this.latest !== null && now - this.receivedAt <= INPUT.neutralTimeoutMs;
   }
 
-  /** The phone's horn, lights and engine buttons, all released if the phone is silent. */
-  readButtons(now: number): { horn: boolean; lights: boolean; engine: boolean; indicator: Indicator } {
-    if (!this.isFresh(now) || this.latest === null) return { horn: false, lights: false, engine: false, indicator: "off" };
+  /**
+   * The phone's buttons (horn, lights, engine, gear shift), its turn signal and whether it wants
+   * the manual gearbox; all released / off if the phone is silent.
+   */
+  readButtons(now: number): {
+    horn: boolean;
+    lights: boolean;
+    engine: boolean;
+    indicator: Indicator;
+    shiftUp: boolean;
+    shiftDown: boolean;
+    manual: boolean;
+  } {
+    if (!this.isFresh(now) || this.latest === null) {
+      return {
+        horn: false,
+        lights: false,
+        engine: false,
+        indicator: "off",
+        shiftUp: false,
+        shiftDown: false,
+        manual: false,
+      };
+    }
     return {
       horn: this.latest.horn,
       lights: this.latest.lights,
       engine: this.latest.engine,
       indicator: this.latest.indicator,
+      shiftUp: this.latest.shiftUp,
+      shiftDown: this.latest.shiftDown,
+      manual: this.latest.manual,
     };
   }
 

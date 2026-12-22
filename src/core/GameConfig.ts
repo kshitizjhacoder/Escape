@@ -81,6 +81,59 @@ export const GameConfig = {
     stopSpeedEpsilon: 0.05,
   },
 
+  /**
+   * Manual gearbox (X / Z on the keyboard, UP / DOWN on the phone in tilt mode). The automatic
+   * mode (the default) does not use any of this: it keeps the `vehicle` handling above.
+   *
+   * Engine rpm = wheel speed × gear ratio × final drive. Top speed of each gear at the 7500 rpm
+   * limiter: 1st 47 km/h, 2nd 76, 3rd 103, 4th 126, 5th 148 (the car itself tops out at 126).
+   */
+  gearbox: {
+    /** Gear ratios. 1st pulls hard but runs out early; 5th pulls gently but reaches top speed. */
+    ratios: { R: 4.2, "1": 4.65, "2": 2.88, "3": 2.12, "4": 1.73, "5": 1.47 },
+    /** Final drive ratio and wheel radius in metres (together they turn road speed into rpm). */
+    finalDrive: 3.9,
+    wheelRadius: 0.3,
+    /** Idle speed, rev limiter (drive is cut above it) and full scale of the rev counter. */
+    idleRpm: 850,
+    limiterRpm: 7500,
+    tachMaxRpm: 8000,
+    /** The limiter lets the drive back in this many rpm below the limit (gives the bounce). */
+    limiterHysteresis: 120,
+    /** A downshift (or engaging a gear) that would spin the engine past this is refused. */
+    maxEngageRpm: 8000,
+    /** Reverse can only be engaged below this speed in m/s. */
+    reverseEngageSpeed: 1.5,
+    /** Pulling away the clutch slips: the engine revs to idle + throttle × this. */
+    launchRpm: 2400,
+    /**
+     * Engine torque across the rev range, as a share of peak: [rpm, share] points, linear between.
+     * Peak from 4000 to 5000 rpm, tailing off towards the limiter.
+     */
+    torqueCurve: [
+      [0, 0.5],
+      [850, 0.55],
+      [2000, 0.75],
+      [4000, 1.0],
+      [5000, 1.0],
+      [6500, 0.88],
+      [7500, 0.72],
+    ] as ReadonlyArray<readonly [number, number]>,
+    /**
+     * Acceleration in m/s² per unit of gear ratio at peak torque, full throttle (torque × final
+     * drive × efficiency ÷ (mass × wheel radius)). 1st: 4.65 × 1.9 ≈ 8.8 m/s²; 5th ≈ 2.8.
+     */
+    accelPerRatio: 1.9,
+    /** Engine braking off the throttle in 1st near the limiter, in m/s²; less in higher gears. */
+    engineBrakeAccel: 2.2,
+    /** Throttle cut while a shift happens, in seconds. */
+    shiftTime: 0.2,
+    /** How long the "TOO FAST" refusal shows on the display, in seconds. */
+    deniedTime: 1.0,
+    /** How quickly the shown engine rpm follows the real one, per second (quick but smooth). */
+    rpmFollowRate: 16,
+  },
+
   /** Cockpit camera and look-around (starting values). */
   cockpit: {
     /** Driver eye height above the road in metres. */

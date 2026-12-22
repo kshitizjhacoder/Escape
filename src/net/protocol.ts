@@ -72,6 +72,9 @@ export type Signal =
  * each time the lights button goes down, and the ignition each time the engine button goes down.
  * `indicator` is the phone's turn signal ("off", "left" or "right"); the phone runs the signal
  * itself and sends its state.
+ * `shiftUp` and `shiftDown` are the gear buttons, true while held; the game shifts once each
+ * time one goes down. `manual` is true while the phone is in tilt mode, meaning the player
+ * wants the manual gearbox.
  */
 export interface DriveInput {
   readonly steering: number;
@@ -82,6 +85,9 @@ export interface DriveInput {
   readonly lights: boolean;
   readonly engine: boolean;
   readonly indicator: Indicator;
+  readonly shiftUp: boolean;
+  readonly shiftDown: boolean;
+  readonly manual: boolean;
 }
 
 export const NEUTRAL_DRIVE: DriveInput = {
@@ -93,6 +99,9 @@ export const NEUTRAL_DRIVE: DriveInput = {
   lights: false,
   engine: false,
   indicator: "off",
+  shiftUp: false,
+  shiftDown: false,
+  manual: false,
 };
 
 /** Shown on the phone when it is refused because it is on another network. */
@@ -198,10 +207,27 @@ export function clampDrive(input: DriveInput): DriveInput {
     lights: input.lights,
     engine: input.engine,
     indicator: input.indicator,
+    shiftUp: input.shiftUp,
+    shiftDown: input.shiftDown,
+    manual: input.manual,
   };
 }
 
-const INPUT_KEYS = ["type", "seq", "steering", "throttle", "brake", "handbrake", "horn", "lights", "engine", "indicator"];
+const INPUT_KEYS = [
+  "type",
+  "seq",
+  "steering",
+  "throttle",
+  "brake",
+  "handbrake",
+  "horn",
+  "lights",
+  "engine",
+  "indicator",
+  "shiftUp",
+  "shiftDown",
+  "manual",
+];
 
 /** Check the driving fields of an input message. Returns them clamped, or null if any is wrong. */
 export function parseDriveFields(record: Record<string, unknown>): DriveInput | null {
@@ -213,6 +239,9 @@ export function parseDriveFields(record: Record<string, unknown>): DriveInput | 
     typeof record.horn === "boolean" &&
     typeof record.lights === "boolean" &&
     typeof record.engine === "boolean" &&
+    typeof record.shiftUp === "boolean" &&
+    typeof record.shiftDown === "boolean" &&
+    typeof record.manual === "boolean" &&
     INDICATORS.includes(record.indicator as Indicator)
   ) {
     return clampDrive({
@@ -224,6 +253,9 @@ export function parseDriveFields(record: Record<string, unknown>): DriveInput | 
       lights: record.lights,
       engine: record.engine,
       indicator: record.indicator as Indicator,
+      shiftUp: record.shiftUp,
+      shiftDown: record.shiftDown,
+      manual: record.manual,
     });
   }
   return null;

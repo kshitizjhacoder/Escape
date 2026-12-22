@@ -230,14 +230,12 @@ body.is-driving {
   background: radial-gradient(circle at center, #172331, #10161d);
 }
 
-/* TILT steer bar: fills from the centre towards the side being steered. */
+/* TILT steer bar (middle column in TILT): fills from the centre towards the side being steered. */
 .controls__meter {
-  position: absolute;
-  bottom: 32px;
-  left: 50%;
-  width: min(60%, 260px);
+  position: relative;
+  width: min(90%, 260px);
   height: 8px;
-  transform: translateX(-50%);
+  margin: 4px auto 0;
   border-radius: 4px;
   background: rgba(255, 255, 255, 0.08);
   pointer-events: none;
@@ -414,4 +412,167 @@ body.is-driving {
 .controls__pedal.is-pressed {
   transform: scale(0.97);
   filter: brightness(1.6);
+}
+
+/* ------------------------------------------------------------------ TILT thumb layout */
+
+/*
+ * TILT: the phone is the wheel, so the wheel area is hidden and both thumbs work the pedals.
+ *
+ *   [ bar: link · WHEEL/TILT · CENTRE · Full screen                  ]
+ *   [  − DOWN  ] [ ◀  HORN  ▶ / ENGINE LIGHTS ] [   + UP   ]
+ *   [          ] [ steer bar                  ] [          ]
+ *   [  BRAKE   ] [ HANDBRAKE                  ] [   GAS    ]
+ *
+ * The pedal wrappers use `display: contents`, so their buttons sit straight in this grid.
+ * Shift buttons and the tilt info exist only in TILT.
+ */
+.controls__tilt-info,
+.controls__shift {
+  display: none;
+}
+
+.controls[data-steer="tilt"] {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr) minmax(0, 1fr);
+  grid-template-rows: auto auto auto minmax(0, 1fr);
+  grid-template-areas:
+    "bar   bar  bar"
+    "down  aux  up"
+    "down  info up"
+    "brake hand gas";
+  column-gap: 14px;
+  row-gap: 10px;
+  /* A little more room at the sides, clear of rounded corners and the camera notch. */
+  padding-left: max(16px, calc(env(safe-area-inset-left) + 8px));
+  padding-right: max(16px, calc(env(safe-area-inset-right) + 8px));
+}
+
+.controls[data-steer="tilt"] .controls__steer {
+  display: none;
+}
+
+.controls[data-steer="tilt"] .controls__pedals,
+.controls[data-steer="tilt"] .controls__pedal-row {
+  display: contents;
+}
+
+/* Middle buttons in two rows: ◀ HORN ▶, then ENGINE LIGHTS. */
+.controls[data-steer="tilt"] .controls__aux-row {
+  grid-area: aux;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+}
+
+.controls[data-steer="tilt"] #btn-signal-left {
+  grid-row: 1;
+  grid-column: 1 / 3;
+}
+
+.controls[data-steer="tilt"] #btn-horn {
+  grid-row: 1;
+  grid-column: 3 / 5;
+}
+
+.controls[data-steer="tilt"] #btn-signal-right {
+  grid-row: 1;
+  grid-column: 5 / 7;
+}
+
+.controls[data-steer="tilt"] #btn-engine {
+  grid-row: 2;
+  grid-column: 1 / 4;
+}
+
+.controls[data-steer="tilt"] #btn-lights {
+  grid-row: 2;
+  grid-column: 4 / 7;
+}
+
+.controls[data-steer="tilt"] .controls__tilt-info {
+  grid-area: info;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+.controls__tilt-hint {
+  margin: 0;
+  font-size: 12px;
+  color: #6f8295;
+  text-align: center;
+  pointer-events: none;
+}
+
+.controls[data-steer="tilt"] .controls__handbrake {
+  grid-area: hand;
+  font-size: 17px;
+}
+
+.controls[data-steer="tilt"] #btn-shift-down {
+  grid-area: down;
+}
+
+.controls[data-steer="tilt"] #btn-shift-up {
+  grid-area: up;
+}
+
+.controls[data-steer="tilt"] .controls__pedal--brake {
+  grid-area: brake;
+}
+
+.controls[data-steer="tilt"] .controls__pedal--gas {
+  grid-area: gas;
+}
+
+.controls[data-steer="tilt"] .controls__pedal {
+  font-size: 24px;
+  min-height: 96px;
+}
+
+.controls[data-steer="tilt"] .controls__shift {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-height: 72px;
+  border-radius: 16px;
+  background: #182a40;
+  border: 2px solid #4a8fe0;
+  color: #cfe6ff;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  touch-action: none;
+  transition: transform 0.05s, filter 0.05s;
+}
+
+.controls__shift-sign {
+  font-size: 34px;
+  line-height: 1;
+  pointer-events: none;
+}
+
+.controls__shift-word {
+  font-size: 12px;
+  pointer-events: none;
+}
+
+.controls__shift.is-pressed {
+  transform: scale(0.97);
+  filter: brightness(1.6);
+}
+
+/* TILT held upright: middle buttons on top, then shift buttons, then the pedals at the bottom. */
+@media (orientation: portrait) {
+  .controls[data-steer="tilt"] {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-rows: auto auto auto auto minmax(0, 0.7fr) minmax(0, 1.3fr);
+    grid-template-areas:
+      "bar   bar"
+      "aux   aux"
+      "info  info"
+      "hand  hand"
+      "down  up"
+      "brake gas";
+  }
 }

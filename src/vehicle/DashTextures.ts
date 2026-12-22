@@ -156,6 +156,8 @@ export function smallDialTexture(low: string, high: string, icon: string): THREE
 export interface DashReadout {
   /** "R", "N" or "1" to "5". */
   readonly gear: string;
+  /** Gearbox: "A" automatic or "M" manual, shown small beside the gear. */
+  readonly gearMode: "A" | "M";
   /** Speed in whole km/h. */
   readonly kmh: number;
   readonly headlights: boolean;
@@ -176,6 +178,7 @@ export interface DashReadout {
 
 export const BLANK_READOUT: DashReadout = {
   gear: "N",
+  gearMode: "A",
   kmh: 0,
   headlights: false,
   handbrake: false,
@@ -222,6 +225,7 @@ export class DashDisplay {
     this.current = readout;
     const key = [
       readout.gear,
+      readout.gearMode,
       readout.kmh,
       readout.headlights,
       readout.handbrake,
@@ -273,6 +277,11 @@ export class DashDisplay {
     ctx.fillStyle = readout.gear === "R" ? LCD.reverse : LCD.gear;
     ctx.font = "bold 76px Arial, sans-serif";
     ctx.fillText(readout.gear, 58, 76);
+    // Gearbox mode beside it: A (automatic, dim) or M (manual, lit like the gear).
+    ctx.textAlign = "left";
+    ctx.fillStyle = readout.gearMode === "M" ? LCD.gear : LCD.label;
+    ctx.font = "bold 22px Arial, sans-serif";
+    ctx.fillText(readout.gearMode, 96, 96);
 
     // Speed in km/h on the right.
     ctx.fillStyle = LCD.speed;

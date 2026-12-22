@@ -1,6 +1,7 @@
 import { GameConfig } from "../core/GameConfig";
 import type { Ground } from "../world/Ground";
-import { GROUND_GRIP } from "./GroundGrip";
+import type { EnginePower } from "./Gearbox";
+import { GROUND_GRIP, type GroundGrip } from "./GroundGrip";
 
 /**
  * Arcade vehicle model (bicycle model on the ground plane).
@@ -81,12 +82,18 @@ function clamp(value: number, min: number, max: number): number {
 /**
  * Advance the vehicle by `dt` seconds on `ground` (asphalt if not given). Grass drags at the
  * tyres, pulls and brakes less, and grips less (see `GROUND_GRIP`).
+ *
+ * `power` is the manual gearbox's engine output (see `Gearbox`). Without it (automatic, the
+ * default) the car uses its own simple engine: pull fading to zero at top speed, and the brake
+ * held at a standstill reverses. With it, the engine's push and engine braking replace that,
+ * and the brake only ever slows the car (reverse is the R gear).
  */
 export function stepVehicle(
   state: VehicleState,
   rawInput: VehicleInput,
   dt: number,
   ground: Ground = "asphalt",
+  power?: EnginePower,
 ): VehicleState {
   if (!Number.isFinite(dt) || dt <= 0) {
     throw new RangeError("dt must be a positive, finite number");
@@ -107,6 +114,10 @@ export function stepVehicle(
   // Resistance applies at any non-zero speed, so a slow car still comes to a full stop.
   const moving = v !== 0;
   const direction = Math.sign(v);
+
+  if (power) {
+    return finishStep(state, input, dt, g, manualSpeed(v, input, dt, power, g));
+  }
 
   // Driving force: engine and brakes.
   let drive = 0;
@@ -149,6 +160,35 @@ export function stepVehicle(
     next = 0;
   }
   next = clamp(next, -c.maxReverseSpeed, c.maxForwardSpeed);
+
+  return finishStep(state, input, dt, g, next);
+}
+
+/**
+ * New road speed with the manual gearbox: the engine's push (scaled by the ground's grip),
+ * engine braking and resistance, and brakes that slow the car in either direction but never
+ * reverse it. Resistance and engine braking alone never reverse it either.
+ */
+function manualSpeed(v: number, input: VehicleInput, dt: number, power: EnginePower, g: GroundGrip): number {
+  const c = GameConfig.vehicle;
+  const direction = Math.sign(v);
+  const push = power.push * g.engine;
+  let slowing = 0;
+  if (v !== 0) {
+    slowing += c.rollingResistance + g.rolling + c.dragCoefficient * v * v + Math.max(0, power.drag);
+    if (input.handbrake) slowing += c.handbrakeDecel;
+    slowing += input.brake * c.brakeDecel * g.brake;
+  }
+  let next = v + (push - direction * slowing) * dt;
+  // Slowing forces stop the car at zero; only the engine's push can take it the other way.
+  if (v !== 0 && Math.sign(next) !== direction && Math.sign(push) !== -direction) next = 0;
+  return clamp(next, -c.maxReverseSpeed, c.maxForwardSpeed);
+}
+
+/** Steering, grip, slide and position for a step whose new road speed is `next`. */
+function finishStep(state: VehicleState, input: VehicleInput, dt: number, g: GroundGrip, next: number): VehicleState {
+  const c = GameConfig.vehicle;
+  const v = state.speed;
 
   // Steering: the front wheels turn less at higher speed.
   const steerAngle =

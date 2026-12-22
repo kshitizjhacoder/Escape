@@ -302,14 +302,17 @@ describe("driving input through the server", () => {
     horn: false,
     lights: false,
     engine: false,
-      indicator: "off",
+    indicator: "off",
+    shiftUp: false,
+    shiftDown: false,
+    manual: false,
     ...fields,
   });
 
   it("passes the phone's controls to the game page, clamped", async () => {
     const { host, phone } = await pairedPair();
     phone.send(drive(1, { steering: -0.6, throttle: 5 }));
-    expect(await host.next("input")).toEqual({ type: "input", seq: 1, steering: -0.6, throttle: 1, brake: 0, handbrake: false, horn: false, lights: false, engine: false, indicator: "off" });
+    expect(await host.next("input")).toEqual({ type: "input", seq: 1, steering: -0.6, throttle: 1, brake: 0, handbrake: false, horn: false, lights: false, engine: false, indicator: "off", shiftUp: false, shiftDown: false, manual: false });
   });
 
   it("drops stale and repeated messages (sequence number not higher than the last)", async () => {
@@ -327,7 +330,7 @@ describe("driving input through the server", () => {
   it("drops malformed messages from a paired phone without dropping the phone", async () => {
     const { host, phone } = await pairedPair();
     phone.send("{bad json");
-    phone.send({ type: "input", seq: 1, steering: "left", throttle: 0, brake: 0, handbrake: false, horn: false, lights: false, engine: false, indicator: "off" });
+    phone.send({ type: "input", seq: 1, steering: "left", throttle: 0, brake: 0, handbrake: false, horn: false, lights: false, engine: false, indicator: "off", shiftUp: false, shiftDown: false, manual: false });
     phone.send({ type: "pair", code: "123456" });
     phone.send(drive(2, { throttle: 1 }));
     expect(await host.next("input")).toMatchObject({ throttle: 1 });
