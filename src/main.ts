@@ -119,12 +119,23 @@ function start(): void {
 
   // Phone controls. Keyboard and phone both drive; a silent phone counts as neutral after 1.5 s.
   const phoneInput = new PhoneInput();
+  // Small notice over the running game while the phone reconnects (it does not pause the game).
+  const phoneNotice = document.getElementById("phone-notice");
+  // Dev/tests only: `?phoneGraceMs=2000` asks the dev server for a short reconnect grace period.
+  const graceParam = Number(new URLSearchParams(window.location.search).get("phoneGraceMs"));
+  const phoneGraceMs = import.meta.env.DEV && Number.isFinite(graceParam) && graceParam > 0 ? graceParam : null;
   const phoneLink = new PhoneLink(
     (state) => {
       pairing.update(state);
-      if (state.kind !== "connected") {
+      if (phoneNotice) phoneNotice.hidden = !(started && state.kind === "reconnecting");
+      if (state.kind === "reconnecting") {
+        // The phone's connection dropped but the server keeps its place for a while: the car
+        // goes neutral at once and the game keeps running; the phone reconnects by itself.
         phoneInput.clear();
-        // The phone dropped mid-game: pause and show the linking screen again.
+      } else if (state.kind !== "connected") {
+        phoneInput.clear();
+        // The phone is gone for good (it did not come back in time): pause and show the
+        // linking screen again.
         if (started && mode === "phone") {
           started = false;
           pairing.show("Phone disconnected. The game is paused. Scan the code again, or play with the keyboard.");
@@ -132,6 +143,9 @@ function start(): void {
       }
     },
     (drive) => phoneInput.set(drive, performance.now()),
+    window.location,
+    undefined,
+    phoneGraceMs,
   );
   phoneLink.start();
   let lastDrive = NEUTRAL_INPUT;
@@ -171,6 +185,7 @@ function start(): void {
       phoneTransport: phoneLink.transport(performance.now()),
       phoneDirect: phoneLink.directOpen,
       phoneDelayMs: phoneLink.delayMs,
+      phoneLink: phoneLink.current.kind,
       driveSteer: lastDrive.steer,
       driveThrottle: lastDrive.throttle,
       headlights: headlights.isOn,

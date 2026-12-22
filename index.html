@@ -124,6 +124,26 @@
       #engine-notice[hidden] {
         display: none;
       }
+      /* Shown while the phone's connection is down and it is reconnecting; the game keeps running. */
+      #phone-notice {
+        position: fixed;
+        top: 12px;
+        left: 50%;
+        transform: translateX(-50%);
+        color: #cfe8ff;
+        background: rgba(0, 0, 0, 0.65);
+        border: 1px solid rgba(90, 170, 255, 0.6);
+        padding: 6px 14px;
+        border-radius: 6px;
+        font-size: 14px;
+        font-weight: 700;
+        letter-spacing: 0.04em;
+        pointer-events: none;
+        z-index: 20;
+      }
+      #phone-notice[hidden] {
+        display: none;
+      }
     </style>
   </head>
   <body>
@@ -139,6 +159,7 @@
       <div id="fuel-track"><div id="fuel-bar"></div></div>
     </div>
     <div id="engine-notice" hidden>ENGINE OFF · press I</div>
+    <div id="phone-notice" role="status" hidden>Phone reconnecting… the car is in neutral</div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

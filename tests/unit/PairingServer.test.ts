@@ -22,7 +22,7 @@ interface Harness {
 const open: WebSocket[] = [];
 let harness: Harness | null = null;
 
-async function start(secure = false): Promise<Harness> {
+async function start(secure = false, resumeGraceMs?: number): Promise<Harness> {
   const http = createServer((_req, res) => res.end("ok"));
   await new Promise<void>((resolve) => http.listen(0, "127.0.0.1", resolve));
   const port = (http.address() as AddressInfo).port;
@@ -30,6 +30,7 @@ async function start(secure = false): Promise<Harness> {
     lan: LOOPBACK,
     port,
     secure,
+    ...(resumeGraceMs === undefined ? {} : { resumeGraceMs }),
     clientAddress: (request: IncomingMessage) =>
       (request.headers["x-test-from"] as string | undefined) ?? normalizeAddress(request.socket.remoteAddress),
   });
@@ -238,7 +239,8 @@ describe("phone-link server", () => {
   });
 
   it("gives the game page a new code when the phone disconnects", async () => {
-    const h = await start();
+    // No reconnect grace period here (0): the phone's place is freed at once.
+    const h = await start(false, 0);
     const host = await connect(h, "host");
     const first = await host.next("pairing");
     const phone = await connect(h, "controller");

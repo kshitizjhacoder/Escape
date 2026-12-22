@@ -30,6 +30,8 @@ export interface DebugSnapshot {
   readonly phoneDirect: boolean;
   /** Smoothed round-trip delay to the phone in milliseconds, or null. */
   readonly phoneDelayMs: number | null;
+  /** Phone link state: "connecting", "waiting", "locked", "connected", "reconnecting" or "unavailable". */
+  readonly phoneLink: string;
   /** The steering and throttle the car received last frame (keyboard and phone combined). */
   readonly driveSteer: number;
   readonly driveThrottle: number;

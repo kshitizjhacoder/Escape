@@ -90,6 +90,14 @@
         </div>
       </div>
     </section>
+    <!-- Shown over the controls while the connection to the game dropped and the phone reconnects. -->
+    <div id="reconnecting" class="reconnecting" role="status" aria-live="polite" hidden>
+      <div class="reconnecting__box">
+        <span class="reconnecting__spinner" aria-hidden="true"></span>
+        <p class="reconnecting__title">Reconnecting…</p>
+        <p class="reconnecting__text">Controls are released. The car is in neutral until the phone is back.</p>
+      </div>
+    </div>
     <script type="module" src="/controller/main.ts"></script>
   </body>
 </html>

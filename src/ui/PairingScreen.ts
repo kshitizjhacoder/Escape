@@ -172,6 +172,9 @@ export class PairingScreen {
         this.qr.hidden = true;
         this.steps.hidden = true;
         break;
+      case "reconnecting":
+        this.status.textContent = "Phone reconnecting…";
+        break;
       case "unavailable":
         this.status.textContent = s.reason;
         break;

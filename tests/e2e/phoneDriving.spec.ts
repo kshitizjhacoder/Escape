@@ -49,9 +49,12 @@ function watchErrors(page: Page): string[] {
   return problems;
 }
 
-/** Open the game, pair a phone from the QR link, and start the game with the phone. */
-async function startWithPhone(page: Page, browser: Browser): Promise<Page> {
-  await page.goto("/");
+/**
+ * Open the game, pair a phone from the QR link, and start the game with the phone.
+ * `path` may carry `?phoneGraceMs=` (dev only) to shorten how long a dropped phone's place is kept.
+ */
+async function startWithPhone(page: Page, browser: Browser, path = "/"): Promise<Page> {
+  await page.goto(path);
   await expect(page.locator("#pairing-qr svg")).toHaveCount(1);
   const url = (await page.locator("#pairing-qr").getAttribute("data-url")) ?? "";
   const context = await browser.newContext({ ...devices["Pixel 5 landscape"] });
@@ -182,13 +185,18 @@ test.describe("driving with the phone", () => {
     await phone.context().close();
   });
 
-  test("if the phone disconnects mid-game, the game pauses and shows the linking screen", async ({ page, browser }) => {
-    const phone = await startWithPhone(page, browser);
+  test("if the phone disconnects mid-game and does not come back, the game pauses and shows the linking screen", async ({ page, browser }) => {
+    // Grace period shortened to 1.5 s (dev only); the real one is 30 s.
+    const phone = await startWithPhone(page, browser, "/?phoneGraceMs=1500");
     await touchDown(phone, "#pedal-gas", 2);
     await page.waitForTimeout(1000);
     await phone.context().close();
 
+    // First the game waits for the phone, still running, with a small notice...
+    await expect(page.locator("#phone-notice")).toBeVisible();
+    // ...then, when the grace period is over, it pauses and shows the linking screen.
     await expect(page.locator("#pairing")).not.toHaveClass(/pairing--hidden/);
+    await expect(page.locator("#phone-notice")).toBeHidden();
     await expect(page.locator("#pairing-notice")).toContainText("Phone disconnected");
     await expect.poll(async () => (await snapshot(page)).started).toBe(false);
     // Paused: the car does not move.

@@ -28,6 +28,8 @@ export type PhoneLinkState =
     }
   | { readonly kind: "locked"; readonly until: number }
   | { readonly kind: "connected" }
+  /** The phone's connection dropped; the server keeps its place while it reconnects. */
+  | { readonly kind: "reconnecting" }
   | { readonly kind: "unavailable"; readonly reason: string };
 
 /** Parse a message from the server. Returns null for anything unexpected. */
@@ -62,6 +64,8 @@ export function parseServerToHost(raw: string): ServerToHost | null {
         : null;
     case "controller-connected":
       return { type: "controller-connected" };
+    case "controller-reconnecting":
+      return { type: "controller-reconnecting" };
     case "controller-disconnected":
       return { type: "controller-disconnected" };
     case "signal": {
@@ -95,9 +99,11 @@ export function nextState(current: PhoneLinkState, message: ServerToHost, localN
       return { kind: "locked", until: localNow + (message.until - message.serverTime) };
     case "controller-connected":
       return { kind: "connected" };
+    case "controller-reconnecting":
+      return current.kind === "connected" ? { kind: "reconnecting" } : current;
     case "controller-disconnected":
       // The server sends a fresh code straight after; until then, show "connecting".
-      return current.kind === "connected" ? { kind: "connecting" } : current;
+      return current.kind === "connected" || current.kind === "reconnecting" ? { kind: "connecting" } : current;
     case "input":
     case "signal":
     case "pong":
@@ -136,6 +142,11 @@ export class PhoneLink {
     private readonly onInput: (input: DriveInput) => void = () => undefined,
     private readonly location: { host: string; protocol: string } = window.location,
     createPeer: PeerFactory = defaultPeerFactory,
+    /**
+     * Dev/tests only: ask the server for a shorter phone grace period (milliseconds). The dev
+     * server honours it (clamped to 1–30 s); production servers ignore it.
+     */
+    private readonly phoneGraceMs: number | null = null,
   ) {
     this.peer = new HostPeer(
       (signal) => this.sendServer({ type: "signal", signal }),
@@ -223,7 +234,8 @@ export class PhoneLink {
     const scheme = this.location.protocol === "https:" ? "wss" : "ws";
     let socket: WebSocket;
     try {
-      socket = new WebSocket(`${scheme}://${this.location.host}${PHONE_LINK_PATH}?role=host`);
+      const grace = this.phoneGraceMs === null ? "" : `&grace=${Math.round(this.phoneGraceMs)}`;
+      socket = new WebSocket(`${scheme}://${this.location.host}${PHONE_LINK_PATH}?role=host${grace}`);
     } catch {
       this.setState({ kind: "unavailable", reason: "This browser cannot open the phone link." });
       return;
@@ -245,7 +257,8 @@ export class PhoneLink {
       if (message.type === "controller-connected") {
         this.forgetPhone();
         this.startPinging();
-      } else if (message.type === "controller-disconnected") {
+      } else if (message.type === "controller-disconnected" || message.type === "controller-reconnecting") {
+        // While the phone reconnects its old direct link is useless; it opens a new one when back.
         this.forgetPhone();
       }
       this.setState(nextState(this.state, message, Date.now()));

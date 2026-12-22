@@ -1,6 +1,6 @@
 import { parseSignal, type RefusalReason, type ServerToController } from "../src/net/protocol";
 
-const REASONS: readonly RefusalReason[] = ["wifi", "origin", "bad-code", "expired", "locked", "busy", "malformed"];
+const REASONS: readonly RefusalReason[] = ["wifi", "origin", "bad-code", "expired", "locked", "busy", "malformed", "resume"];
 
 /** Parse a message from the server. Returns null for anything unexpected. */
 export function parseServerToController(raw: string): ServerToController | null {
@@ -14,6 +14,9 @@ export function parseServerToController(raw: string): ServerToController | null 
   const m = data as Record<string, unknown>;
   if (m.type === "paired" && typeof m.token === "string") {
     return { type: "paired", token: m.token };
+  }
+  if (m.type === "resumed" && typeof m.token === "string") {
+    return { type: "resumed", token: m.token };
   }
   if (m.type === "host-left") {
     return { type: "host-left" };
@@ -44,6 +47,8 @@ export type ControllerView =
   | { readonly kind: "connecting" }
   | { readonly kind: "enter-code"; readonly message: string }
   | { readonly kind: "paired" }
+  /** The connection dropped; the phone is reconnecting by itself (controls released). */
+  | { readonly kind: "reconnecting" }
   | { readonly kind: "refused"; readonly message: string; readonly canRetry: boolean }
   | { readonly kind: "host-left" }
   | { readonly kind: "lost" };
@@ -58,11 +63,14 @@ export function viewAfter(message: ServerToController, current: ControllerView =
     case "ping":
       return current;
     case "paired":
+    case "resumed":
       return { kind: "paired" };
     case "host-left":
       return { kind: "host-left" };
     case "refused":
-      if (message.reason === "bad-code" || message.reason === "expired" || message.reason === "locked") {
+      // "resume": the game stopped waiting for this phone; the connection stays open, so the
+      // player can type the new code straight away.
+      if (message.reason === "bad-code" || message.reason === "expired" || message.reason === "locked" || message.reason === "resume") {
         return { kind: "enter-code", message: message.message };
       }
       return { kind: "refused", message: message.message, canRetry: true };

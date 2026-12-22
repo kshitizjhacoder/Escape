@@ -32,9 +32,12 @@ function watchErrors(page: Page): string[] {
   return problems;
 }
 
-/** Open the game and wait until the linking screen shows a code. Returns the code and QR address. */
-async function openTv(page: Page): Promise<{ code: string; url: string }> {
-  await page.goto("/");
+/**
+ * Open the game and wait until the linking screen shows a code. Returns the code and QR address.
+ * `path` may carry `?phoneGraceMs=` (dev only) to shorten how long a dropped phone's place is kept.
+ */
+async function openTv(page: Page, path = "/"): Promise<{ code: string; url: string }> {
+  await page.goto(path);
   await expect(page.locator("#pairing")).toHaveAttribute("data-state", "waiting");
   await expect(page.locator("#pairing-qr svg")).toHaveCount(1);
   const code = (await page.locator("#pairing-code").getAttribute("data-code")) ?? "";
@@ -149,11 +152,16 @@ test.describe("phone linking screen", () => {
     await second.context().close();
   });
 
-  test("when the phone leaves, the game shows a new code", async ({ page, browser }) => {
-    const { url, code } = await openTv(page);
+  test("when the phone leaves, the game waits for it briefly, then shows a new code", async ({ page, browser }) => {
+    // The server keeps a dropped phone's place for a grace period (30 s; 1.5 s here) in case it
+    // reconnects; only then is a new code shown.
+    const { url, code } = await openTv(page, "/?phoneGraceMs=1500");
     const phone = await openPhone(browser, url);
     await expect(page.locator("#pairing")).toHaveAttribute("data-state", "connected");
     await phone.context().close();
+    await expect(page.locator("#pairing")).toHaveAttribute("data-state", "reconnecting");
+    await expect(page.locator("#pairing-status")).toHaveText("Phone reconnecting…");
+    await expect(page.locator("#start-phone")).toBeDisabled();
     await expect(page.locator("#pairing")).toHaveAttribute("data-state", "waiting");
     await expect(page.locator("#pairing-code")).not.toHaveAttribute("data-code", code);
     await expect(page.locator("#start-phone")).toBeDisabled();

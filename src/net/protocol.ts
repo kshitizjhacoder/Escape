@@ -27,7 +27,23 @@ export const PAIRING = {
   lockoutMs: 60_000,
   /** Largest message accepted from a phone or game page, in bytes (WebRTC setup messages are the largest). */
   maxMessageBytes: 8192,
+  /**
+   * When a paired phone's connection drops, the server keeps its place in the game this long, in
+   * milliseconds, so the phone can come back with its resume token (screen lock, app switch, a
+   * Wi-Fi blip). Only after this is the phone treated as gone and a new code shown.
+   */
+  resumeGraceMs: 30_000,
+  /** Shortest grace a dev/test game page may ask for with `?phoneGraceMs=` (dev server only). */
+  minResumeGraceMs: 1000,
 } as const;
+
+/** Resume tokens are 24 random bytes written as 48 hex characters (192 bits). */
+const RESUME_TOKEN_PATTERN = /^[0-9a-f]{48}$/;
+
+/** True for a well-formed resume token. */
+export function isResumeToken(value: unknown): value is string {
+  return typeof value === "string" && RESUME_TOKEN_PATTERN.test(value);
+}
 
 /** Driving input timing (design doc, Section 2.7). */
 export const INPUT = {
@@ -130,6 +146,12 @@ export type ServerToHost =
     }
   | { readonly type: "locked"; readonly until: number; readonly serverTime: number }
   | { readonly type: "controller-connected" }
+  /**
+   * The phone's connection dropped, but its place is kept for the grace period
+   * (PAIRING.resumeGraceMs) while it reconnects. Followed by "controller-connected" when it is
+   * back, or "controller-disconnected" (and a new code) when the grace period runs out.
+   */
+  | { readonly type: "controller-reconnecting" }
   | { readonly type: "controller-disconnected" }
   | ({ readonly type: "input"; readonly seq: number } & DriveInput)
   | { readonly type: "signal"; readonly signal: Signal }
@@ -144,10 +166,14 @@ export type HostToServer =
 
 // ------------------------------------------------------------------ server → phone
 
-export type RefusalReason = "wifi" | "origin" | "bad-code" | "expired" | "locked" | "busy" | "malformed";
+/** "resume": the resume token is unknown, used up or too old (the game stopped waiting). */
+export type RefusalReason = "wifi" | "origin" | "bad-code" | "expired" | "locked" | "busy" | "malformed" | "resume";
 
 export type ServerToController =
+  /** `token` is the resume token: send it back in a "resume" message to rejoin after a drop. */
   | { readonly type: "paired"; readonly token: string }
+  /** Back in the game after a drop. `token` replaces the old resume token (each works once). */
+  | { readonly type: "resumed"; readonly token: string }
   | {
       readonly type: "refused";
       readonly reason: RefusalReason;
@@ -163,6 +189,8 @@ export type ServerToController =
 
 export type ControllerToServer =
   | { readonly type: "pair"; readonly code: string }
+  /** Rejoin the game after the connection dropped, with the token from "paired" or "resumed". */
+  | { readonly type: "resume"; readonly token: string }
   /** Driving controls. `seq` goes up by one with each message; older messages are ignored. */
   | ({ readonly type: "input"; readonly seq: number } & DriveInput)
   | { readonly type: "signal"; readonly signal: Signal }
@@ -340,6 +368,9 @@ export function parseControllerMessage(raw: string): ControllerToServer | null {
   }
   if (record.type === "pair" && keys.length === 2 && keys.includes("code") && isPairingCode(record.code)) {
     return { type: "pair", code: record.code };
+  }
+  if (record.type === "resume" && hasExactKeys(record, ["type", "token"]) && isResumeToken(record.token)) {
+    return { type: "resume", token: record.token };
   }
   if (
     record.type === "input" &&
