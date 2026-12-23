@@ -1,11 +1,22 @@
 import * as THREE from "three";
 import { BLOCK, blockCentre, blockOf, LOT_HALF, SIDEWALK, zoneOf } from "../world/CityLayout";
+import {
+  blockInCity,
+  distanceToBorder,
+  RING_X,
+  RING_Z,
+  streetAlongX,
+  streetAlongZ,
+  WALL_X,
+  WALL_Z,
+} from "../world/CityLimits";
 import type { Zone } from "../world/BuildingDesigns";
 import { canDraw } from "./DashTextures";
 
 /**
  * The live map on the dashboard's centre screen: the city blocks around the car, seen from
- * above and turned so the way the car faces is always up, with the police cars on it. Drawn on
+ * above and turned so the way the car faces is always up, with the police cars and the traffic on
+ * it, and the city's border as a red line with nothing but dark beyond it. Drawn on
  * a canvas and redrawn only when a car has moved or turned enough to notice. `MapPainter` does
  * the drawing; the third-person minimap (src/ui/MiniMap.ts) uses it too, with its own frame.
  * Unit tests run without a browser; there the texture is null and nothing is drawn.
@@ -40,6 +51,12 @@ export interface MapPolice {
   readonly searching: boolean;
 }
 
+/** A civilian car as the maps show it: only where it is (world metres). */
+export interface MapTraffic {
+  readonly x: number;
+  readonly z: number;
+}
+
 /** The shape of one map picture, in map pixels (canvas pixels / `ratio`). */
 export interface MapFrame {
   readonly width: number;
@@ -71,6 +88,13 @@ const BLOCK_HALF = LOT_HALF + SIDEWALK;
 const BLOCK_REACH = MAP_RANGE + BLOCK_HALF * Math.SQRT2;
 
 const ROAD_COLOUR = "#2b3440";
+const OUTSIDE_COLOUR = "#0a0e13";
+const BORDER_COLOUR = "#ff3326";
+/** Width of the border line, in map pixels. */
+const BORDER_WIDTH = 4;
+/** Radius of a civilian car's dot, in map pixels at mark 1. */
+const TRAFFIC_RADIUS = 1.8;
+const TRAFFIC_COLOUR = "#f1ead6";
 const ZONE_COLOUR: Record<Zone, string> = {
   residential: "#3f5a3a",
   commercial: "#4a5566",
@@ -149,6 +173,27 @@ export function policeChanged(last: readonly MapPolice[], police: readonly MapPo
   });
 }
 
+/** The traffic close enough to be on the map, copied (the caller may move the same objects later). */
+function trafficNear(traffic: readonly MapTraffic[], x: number, z: number, frame: MapFrame): MapTraffic[] {
+  const near: MapTraffic[] = [];
+  for (const car of traffic) {
+    const spot = mapTransform(x, z, 0, car.x, car.z, frame);
+    // Within the frame's longest reach from the player's car, whichever way the map is turned.
+    const reach = Math.hypot(frame.width, frame.height);
+    if (Math.hypot(spot.x - frame.carX, spot.y - frame.carY) < reach) near.push({ x: car.x, z: car.z });
+  }
+  return near;
+}
+
+/** True if the traffic on the map looks different from how it was last drawn. */
+function trafficChanged(last: readonly MapTraffic[], traffic: readonly MapTraffic[]): boolean {
+  if (last.length !== traffic.length) return true;
+  return traffic.some((car, i) => {
+    const old = last[i];
+    return old === undefined || Math.hypot(car.x - old.x, car.z - old.z) > MAP_MIN_MOVE;
+  });
+}
+
 /**
  * Where a police car goes on the map: at its own spot when that is inside the frame, otherwise
  * on the frame's edge, on the straight line from the player to it. `angle` is the direction of
@@ -198,6 +243,7 @@ function clampTo(value: number, min: number, max: number): number {
 export class MapPainter {
   private last: MapDrawState | null = null;
   private lastPolice: readonly MapPolice[] = [];
+  private lastTraffic: readonly MapTraffic[] = [];
   private lastPhase: 0 | 1 = 0;
   private shown = 0;
 
@@ -219,8 +265,9 @@ export class MapPainter {
   }
 
   /**
-   * Draw the map if enough time has passed and the player, or a police car, has moved or turned
-   * enough (see shouldRedraw), or the police lights have swapped. Returns true if it drew.
+   * Draw the map if enough time has passed and the player, a police car or a civilian car on the
+   * map has moved enough (see shouldRedraw), or the police lights have swapped. Returns true if
+   * it drew.
    */
   paint(
     ctx: CanvasRenderingContext2D,
@@ -229,12 +276,21 @@ export class MapPainter {
     heading: number,
     now: number,
     police: readonly MapPolice[],
+    traffic: readonly MapTraffic[] = [],
   ): boolean {
     const last = this.last;
+    // Too soon for any redraw: nothing below needs working out.
+    if (last !== null && now - last.time < MAP_INTERVAL_MS) return false;
+    const near = trafficNear(traffic, x, z, this.frame);
     const phase = police.some((p) => !p.wrecked && !p.searching) ? flashPhase(now) : this.lastPhase;
-    if (last !== null && !shouldRedraw(last, x, z, heading, now)) {
-      if (now - last.time < MAP_INTERVAL_MS) return false;
-      if (phase === this.lastPhase && !policeChanged(this.lastPolice, police)) return false;
+    if (
+      last !== null &&
+      !shouldRedraw(last, x, z, heading, now) &&
+      phase === this.lastPhase &&
+      !policeChanged(this.lastPolice, police) &&
+      !trafficChanged(this.lastTraffic, near)
+    ) {
+      return false;
     }
     this.last = { x, z, heading, time: now };
     // Copied: the caller may move the same objects before the next call.
@@ -245,6 +301,7 @@ export class MapPainter {
       wrecked: p.wrecked,
       searching: p.searching,
     }));
+    this.lastTraffic = near;
     this.lastPhase = phase;
     this.draw(ctx, x, z, heading, police);
     return true;
@@ -259,7 +316,7 @@ export class MapPainter {
   ): void {
     const f = this.frame;
     ctx.setTransform(f.ratio, 0, 0, f.ratio, 0, 0);
-    ctx.fillStyle = ROAD_COLOUR;
+    ctx.fillStyle = OUTSIDE_COLOUR;
     ctx.fillRect(0, 0, f.width, f.height);
 
     // World layer, turned heading-up: screen = car point + rotation × (world - car) × scale.
@@ -268,10 +325,13 @@ export class MapPainter {
     ctx.rotate(-heading);
     ctx.scale(f.scale, f.scale);
     ctx.translate(-carX, -carZ);
+    this.drawRoads(ctx, carX, carZ);
     this.drawBlocks(ctx, carX, carZ);
     this.drawCentreLines(ctx, carX, carZ);
+    this.drawBorder(ctx, carX, carZ);
     ctx.restore();
 
+    this.drawTraffic(ctx, carX, carZ, heading);
     this.drawNorth(ctx, heading);
     ctx.strokeStyle = "#1d3445";
     ctx.lineWidth = 3;
@@ -446,6 +506,54 @@ export class MapPainter {
     ctx.fillText(text, spot.x, spot.y + 0.5);
   }
 
+  /** The tarmac: everything inside the border, near the car. Blocks are drawn over it. */
+  private drawRoads(ctx: CanvasRenderingContext2D, carX: number, carZ: number): void {
+    const x0 = Math.max(carX - BLOCK_REACH, -WALL_X);
+    const x1 = Math.min(carX + BLOCK_REACH, WALL_X);
+    const z0 = Math.max(carZ - BLOCK_REACH, -WALL_Z);
+    const z1 = Math.min(carZ + BLOCK_REACH, WALL_Z);
+    if (x1 <= x0 || z1 <= z0) return;
+    ctx.fillStyle = ROAD_COLOUR;
+    ctx.fillRect(x0, z0, x1 - x0, z1 - z0);
+  }
+
+  /** The border wall, where it is near the car: a strong red line. */
+  private drawBorder(ctx: CanvasRenderingContext2D, carX: number, carZ: number): void {
+    if (distanceToBorder(carX, carZ) > BLOCK_REACH) return;
+    const width = BORDER_WIDTH / this.frame.scale;
+    ctx.strokeStyle = BORDER_COLOUR;
+    ctx.lineWidth = width;
+    ctx.lineJoin = "miter";
+    ctx.beginPath();
+    // Just outside the wall's face, so the line does not cover the ring road. Sides far away are
+    // moved to just off the map, which keeps the numbers small in a very large city.
+    const off = width / 2;
+    const x0 = Math.max(carX - BLOCK_REACH, -WALL_X - off);
+    const x1 = Math.min(carX + BLOCK_REACH, WALL_X + off);
+    const z0 = Math.max(carZ - BLOCK_REACH, -WALL_Z - off);
+    const z1 = Math.min(carZ + BLOCK_REACH, WALL_Z + off);
+    ctx.rect(x0, z0, x1 - x0, z1 - z0);
+    ctx.stroke();
+  }
+
+  /** The civilian cars: tiny pale dots, only where they are on the map. */
+  private drawTraffic(ctx: CanvasRenderingContext2D, carX: number, carZ: number, heading: number): void {
+    const f = this.frame;
+    const r = TRAFFIC_RADIUS * f.mark;
+    ctx.beginPath();
+    for (const car of this.lastTraffic) {
+      const { x, y } = mapTransform(carX, carZ, heading, car.x, car.z, f);
+      if (x < r || y < r || x > f.width - r || y > f.height - r) continue;
+      ctx.moveTo(x + r, y);
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+    }
+    ctx.strokeStyle = OUTLINE_COLOUR;
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    ctx.fillStyle = TRAFFIC_COLOUR;
+    ctx.fill();
+  }
+
   /** Every block near the car, as a square coloured by district with a sidewalk edge. */
   private drawBlocks(ctx: CanvasRenderingContext2D, carX: number, carZ: number): void {
     const span = Math.ceil(BLOCK_REACH / BLOCK);
@@ -454,6 +562,7 @@ export class MapPainter {
     ctx.strokeStyle = SIDEWALK_COLOUR;
     for (let bi = here.bi - span; bi <= here.bi + span; bi += 1) {
       for (let bj = here.bj - span; bj <= here.bj + span; bj += 1) {
+        if (!blockInCity(bi, bj)) continue;
         const c = blockCentre(bi, bj);
         if (Math.hypot(c.x - carX, c.z - carZ) > BLOCK_REACH) continue;
         ctx.fillStyle = ZONE_COLOUR[zoneOf(this.seed, bi, bj)];
@@ -463,19 +572,25 @@ export class MapPainter {
     }
   }
 
-  /** Thin dashed lines down the middle of the streets (along Z at x = k × BLOCK, along X at z = (k + ½) × BLOCK). */
+  /** Thin dashed lines down the middle of the streets (along Z at x = k × BLOCK, along X at z = (k + ½) × BLOCK), as far as the ring road. */
   private drawCentreLines(ctx: CanvasRenderingContext2D, carX: number, carZ: number): void {
     ctx.strokeStyle = CENTRE_LINE_COLOUR;
     ctx.lineWidth = 1;
     ctx.setLineDash([4, 4]);
     ctx.beginPath();
+    const x0 = Math.max(carX - MAP_RANGE, -RING_X);
+    const x1 = Math.min(carX + MAP_RANGE, RING_X);
+    const z0 = Math.max(carZ - MAP_RANGE, -RING_Z);
+    const z1 = Math.min(carZ + MAP_RANGE, RING_Z);
     for (let k = Math.ceil((carX - MAP_RANGE) / BLOCK); k * BLOCK <= carX + MAP_RANGE; k += 1) {
-      ctx.moveTo(k * BLOCK, carZ - MAP_RANGE);
-      ctx.lineTo(k * BLOCK, carZ + MAP_RANGE);
+      if (!streetAlongZ(k)) continue;
+      ctx.moveTo(k * BLOCK, z0);
+      ctx.lineTo(k * BLOCK, z1);
     }
     for (let k = Math.ceil((carZ - MAP_RANGE) / BLOCK - 0.5); (k + 0.5) * BLOCK <= carZ + MAP_RANGE; k += 1) {
-      ctx.moveTo(carX - MAP_RANGE, (k + 0.5) * BLOCK);
-      ctx.lineTo(carX + MAP_RANGE, (k + 0.5) * BLOCK);
+      if (!streetAlongX(k)) continue;
+      ctx.moveTo(x0, (k + 0.5) * BLOCK);
+      ctx.lineTo(x1, (k + 0.5) * BLOCK);
     }
     ctx.stroke();
     ctx.setLineDash([]);
@@ -552,12 +667,20 @@ export class MapScreen {
   }
 
   /**
-   * Redraw the map for the car at (x, z) facing `heading`, with the police on it, if something
-   * on it has changed enough (see MapPainter.paint). `now` is in ms. Returns true if it redrew.
+   * Redraw the map for the car at (x, z) facing `heading`, with the police and the traffic on it,
+   * if something on it has changed enough (see MapPainter.paint). `now` is in ms. Returns true if
+   * it redrew.
    */
-  update(x: number, z: number, heading: number, now: number, police: readonly MapPolice[] = []): boolean {
+  update(
+    x: number,
+    z: number,
+    heading: number,
+    now: number,
+    police: readonly MapPolice[] = [],
+    traffic: readonly MapTraffic[] = [],
+  ): boolean {
     if (!this.ctx || !this.texture) return false;
-    if (!this.painter.paint(this.ctx, x, z, heading, now, police)) return false;
+    if (!this.painter.paint(this.ctx, x, z, heading, now, police, traffic)) return false;
     this.texture.needsUpdate = true;
     return true;
   }

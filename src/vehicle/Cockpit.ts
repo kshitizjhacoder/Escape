@@ -376,8 +376,15 @@ export class Cockpit {
    * Move the centre-screen map with the car (world metres, physics heading) and show the police
    * on it. Call once per frame.
    */
-  setMapPosition(x: number, z: number, heading: number, now: number, police: readonly MapPolice[] = []): void {
-    this.map.update(x, z, heading, now, police);
+  setMapPosition(
+    x: number,
+    z: number,
+    heading: number,
+    now: number,
+    police: readonly MapPolice[] = [],
+    traffic: readonly { x: number; z: number }[] = [],
+  ): void {
+    this.map.update(x, z, heading, now, police, traffic);
   }
 
   /**

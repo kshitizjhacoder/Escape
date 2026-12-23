@@ -1,9 +1,9 @@
 import { canDraw } from "../vehicle/DashTextures";
-import { type MapFrame, MapPainter, type MapPolice } from "../vehicle/MapScreen";
+import { type MapFrame, MapPainter, type MapPolice, type MapTraffic } from "../vehicle/MapScreen";
 
 /**
  * The minimap in the bottom-left corner for the third-person view, where the dashboard and its
- * map screen are not visible: the same street map with the police on it, and the gear and speed
+ * map screen are not visible: the same street map with the police and the traffic on it, and the gear and speed
  * underneath. It builds its own elements and styles.
  * Without a browser it has no elements and draws nothing.
  */
@@ -20,6 +20,8 @@ export interface MiniMapView {
   readonly manual: boolean;
   readonly kmh: number;
   readonly police: readonly MapPolice[];
+  /** Civilian cars, drawn as small dots. */
+  readonly traffic?: readonly MapTraffic[];
 }
 
 /** Map size in CSS pixels, and the smaller one for windows under these sizes. */
@@ -161,7 +163,7 @@ export class MiniMap {
     if (!el.ctx) return;
     // Moving the window to another screen can change the pixel ratio without a resize event.
     if (this.stale || window.devicePixelRatio !== this.ratio) this.fit(el.canvas);
-    this.painter.paint(el.ctx, view.x, view.z, view.heading, now, view.police);
+    this.painter.paint(el.ctx, view.x, view.z, view.heading, now, view.police, view.traffic);
   }
 
   /** Size the canvas for the window and the screen's pixel ratio. */

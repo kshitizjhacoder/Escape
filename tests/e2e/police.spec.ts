@@ -5,8 +5,11 @@ import { expect, test, type Page, type TestInfo } from "@playwright/test";
  * points at the nearest one. Levels, cool-down and busts are in chase-levels.spec.ts.
  */
 
-// The config switches the police off for every other spec; here they are on.
+// The config switches police and civilian traffic off for the other specs; here the police are on.
 test.use({ storageState: { cookies: [], origins: [] } });
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => window.localStorage.setItem("escape.traffic", "off"));
+});
 
 // Software rendering runs at a few FPS and game time then runs slower than real time, so every
 // wait is for a state, with a generous limit.

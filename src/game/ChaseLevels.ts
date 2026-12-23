@@ -9,7 +9,7 @@ export type ChasePhase = "free" | "chase" | "cooldown" | "escaped" | "busted";
 export const CHASE = {
   /** Police cars on level 1; one more each level, up to `maxPolice`. */
   firstPolice: 2,
-  maxPolice: 6,
+  maxPolice: 10,
   /** Seconds out of sight to escape on level 1, more each level, and the most. */
   cooldownBase: 10,
   cooldownPerLevel: 2,
@@ -116,6 +116,12 @@ export class ChaseLevels {
   retry(): void {
     this.bustReason = null;
     this.enter("free", 0, null);
+  }
+
+  /** Jump to a level, before its chase starts (dev and tests). */
+  startAt(level: number): void {
+    this.currentLevel = Math.max(1, Math.floor(level) || 1);
+    this.retry();
   }
 
   private get chased(): boolean {

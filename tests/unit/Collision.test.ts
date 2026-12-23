@@ -11,6 +11,7 @@ import {
 import { SPAWN_STATE } from "../../src/vehicle/PlayerVehicle";
 import { NEUTRAL_INPUT, REST_STATE, stepVehicle, type VehicleState } from "../../src/vehicle/VehiclePhysics";
 import { blockCentre, footprintOf, LOT_GROUND, planBlock, ROAD_HALF_WIDTH, BLOCK } from "../../src/world/CityLayout";
+import { RING_Z } from "../../src/world/CityLimits";
 import { CityWorld, LAMP_POST_RADIUS, streetFurniture, TREE_TRUNK_RADIUS } from "../../src/world/CityWorld";
 import { GeometryBuilder } from "../../src/world/GeometryBuilder";
 import { seededRandom } from "../../src/world/Random";
@@ -275,7 +276,8 @@ describe("the city is solid", () => {
 
   it("keeps the street clear: nothing solid sits on the road", () => {
     const city = new CityWorld(new THREE.Scene());
-    for (let z = 0; z > -2000; z -= BLOCK) {
+    // All along the street, stopping short of the border walls that close it at both ends.
+    for (let z = RING_Z - 2.5 * BLOCK; z >= -RING_Z + 2.5 * BLOCK; z -= BLOCK) {
       for (const c of city.collidersNear(-1.75, z)) {
         // Distance from the street along Z at x = 0, and from the cross streets along X.
         const [x0, x1, z0, z1] = c.kind === "box" ? [c.minX, c.maxX, c.minZ, c.maxZ] : [c.x - c.r, c.x + c.r, c.z - c.r, c.z + c.r];
@@ -288,15 +290,16 @@ describe("the city is solid", () => {
     }
   });
 
-  it("lets the car drive 2 km straight down its lane without hitting anything", () => {
+  it("lets the car drive straight across the city in its lane without hitting anything", () => {
     const city = new CityWorld(new THREE.Scene());
-    let s: VehicleState = SPAWN_STATE;
-    for (let i = 0; i < 90 / DT && s.z > -2000; i += 1) {
+    const end = RING_Z - 50;
+    let s: VehicleState = { ...SPAWN_STATE, z: end };
+    for (let i = 0; i < 90 / DT && s.z > -end; i += 1) {
       const r = resolveCollisions(stepVehicle(s, FULL_THROTTLE, DT), city.collidersNear(s.x, s.z));
       expect(r.hit).toBe(false);
       s = r.state;
     }
-    expect(s.z).toBeLessThan(-2000);
+    expect(s.z).toBeLessThanOrEqual(-end);
   });
 
   it("stops the car when it turns off the road into the buildings", () => {

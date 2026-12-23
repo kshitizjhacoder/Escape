@@ -2,7 +2,9 @@ import { GameConfig } from "../core/GameConfig";
 import { velocityOf } from "../physics/CarCollision";
 import type { Collider } from "../physics/Collision";
 import { rearAxleOffset, type VehicleState } from "../vehicle/VehiclePhysics";
+import type { TrafficBody } from "../traffic/TrafficDesigns";
 import { BLOCK, blockCentre, blockOf, ROAD_HALF_WIDTH, SIDEWALK } from "../world/CityLayout";
+import { CITY_HALF_BLOCKS, RING_X, RING_Z } from "../world/CityLimits";
 
 /**
  * How a police car decides where to drive: routes along the street grid, lines of sight past
@@ -42,9 +44,15 @@ export const ROUTE = {
 export const distance = (a: Point, b: Point): number => Math.hypot(a.x - b.x, a.z - b.z);
 export const clamp = (v: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, v));
 
-/** The nearest street along Z (its x) and along X (its z). */
-const streetX = (x: number): number => Math.round(x / BLOCK) * BLOCK;
-const streetZ = (z: number): number => (Math.round(z / BLOCK - 0.5) + 0.5) * BLOCK;
+/** The nearest existing street along Z (its x) and along X (its z). The outermost are the ring road. */
+export const streetX = (x: number): number =>
+  clamp(Math.round(x / BLOCK), -CITY_HALF_BLOCKS, CITY_HALF_BLOCKS) * BLOCK;
+export const streetZ = (z: number): number =>
+  (clamp(Math.round(z / BLOCK - 0.5), -CITY_HALF_BLOCKS, CITY_HALF_BLOCKS - 1) + 0.5) * BLOCK;
+/** The nearest junction. */
+export const junctionAt = (x: number, z: number): Point => ({ x: streetX(x), z: streetZ(z) });
+/** True for a point within the ring road's centre line, give or take a hair. */
+export const insideRing = (p: Point): boolean => Math.abs(p.x) <= RING_X + 0.01 && Math.abs(p.z) <= RING_Z + 0.01;
 
 /** True on a street or its sidewalks, where the car can follow the grid straight away. */
 export function inStreet(p: Point): boolean {
@@ -65,28 +73,28 @@ export function clearLine(a: Point, b: Point, colliders: readonly Collider[], ma
       if (Math.hypot(a.x + dx * t - c.x, a.z + dz * t - c.z) < c.r + margin) return false;
       continue;
     }
-    // Slab test against the box grown by the margin.
+    // Slab test against the box grown by the margin. Written out: it runs for hundreds of boxes.
+    const minX = c.minX - margin;
+    const maxX = c.maxX + margin;
+    const minZ = c.minZ - margin;
+    const maxZ = c.maxZ + margin;
+    if ((a.x <= minX && b.x <= minX) || (a.x >= maxX && b.x >= maxX)) continue;
+    if ((a.z <= minZ && b.z <= minZ) || (a.z >= maxZ && b.z >= maxZ)) continue;
     let t0 = 0;
     let t1 = 1;
-    let misses = false;
-    for (const [p, d, lo, hi] of [
-      [a.x, dx, c.minX - margin, c.maxX + margin],
-      [a.z, dz, c.minZ - margin, c.maxZ + margin],
-    ] as const) {
-      if (Math.abs(d) < 1e-9) {
-        if (p <= lo || p >= hi) misses = true;
-      } else {
-        const u = (lo - p) / d;
-        const v = (hi - p) / d;
-        t0 = Math.max(t0, Math.min(u, v));
-        t1 = Math.min(t1, Math.max(u, v));
-      }
-      if (misses || t0 >= t1) {
-        misses = true;
-        break;
-      }
+    if (Math.abs(dx) > 1e-9) {
+      const u = (minX - a.x) / dx;
+      const v = (maxX - a.x) / dx;
+      t0 = Math.max(t0, Math.min(u, v));
+      t1 = Math.min(t1, Math.max(u, v));
     }
-    if (!misses) return false;
+    if (Math.abs(dz) > 1e-9) {
+      const u = (minZ - a.z) / dz;
+      const v = (maxZ - a.z) / dz;
+      t0 = Math.max(t0, Math.min(u, v));
+      t1 = Math.min(t1, Math.max(u, v));
+    }
+    if (t0 < t1) return false;
   }
   return true;
 }
@@ -102,6 +110,8 @@ export function roadAccess(from: Point, towards: Point, colliders: readonly Coll
   const options: { p: Point; cost: number }[] = [];
   const add = (x: number, z: number): void => {
     const p = { x, z };
+    // At the border the streets on the far side do not exist.
+    if (!insideRing(p)) return;
     options.push({ p, cost: distance(from, p) + 0.5 * distance(p, towards) });
   };
   for (let along = -40; along <= 40; along += 8) {
@@ -130,7 +140,9 @@ function snapToStreet(p: Point, heading?: number): OnStreet {
   if (heading !== undefined && offX <= ROAD_HALF_WIDTH && offZ <= ROAD_HALF_WIDTH) {
     alongZ = Math.abs(Math.cos(heading)) >= Math.abs(Math.sin(heading));
   }
-  return alongZ ? { p: { x: sx, z: p.z }, axis: "z" } : { p: { x: p.x, z: sz }, axis: "x" };
+  return alongZ
+    ? { p: { x: sx, z: clamp(p.z, -RING_Z, RING_Z) }, axis: "z" }
+    : { p: { x: clamp(p.x, -RING_X, RING_X), z: sz }, axis: "x" };
 }
 
 /** The junctions at both ends of the street section the point is on. */
@@ -140,13 +152,13 @@ function junctionsOf(s: OnStreet): Point[] {
     return [
       { x: s.p.x, z: low },
       { x: s.p.x, z: low + BLOCK },
-    ];
+    ].filter(insideRing);
   }
   const low = Math.floor(s.p.x / BLOCK) * BLOCK;
   return [
     { x: low, z: s.p.z },
     { x: low + BLOCK, z: s.p.z },
-  ];
+  ].filter(insideRing);
 }
 
 /** Drops repeated points and points in the middle of a straight run. */
@@ -257,6 +269,9 @@ export function planRoute(from: Point, heading: number, to: Point): Point[] {
 export interface PathGuide {
   readonly aim: Point;
   readonly speedLimit: number;
+  /** Direction of the path here (unit vector), and metres until its next real bend. */
+  readonly dir: Point;
+  readonly straight: number;
 }
 
 /** Follows `path`: the point a speed-dependent distance ahead, and braking for its corners. */
@@ -285,6 +300,7 @@ export function followPath(state: VehicleState, path: readonly Point[]): PathGui
   let aim: Point | null = null;
   let speedLimit = Infinity;
   let travelled = 0;
+  let straight = Infinity;
   let from = at;
   for (let i = segment + 1; i < path.length; i += 1) {
     const to = path[i] as Point;
@@ -304,6 +320,7 @@ export function followPath(state: VehicleState, path: readonly Point[]): PathGui
         const cos = clamp(((to.x - a.x) * (next.x - to.x) + (to.z - a.z) * (next.z - to.z)) / (la * lb), -1, 1);
         const turn = Math.acos(cos);
         if (turn > 0.2) {
+          straight = Math.min(straight, travelled);
           // A gentler bend allows more speed, roughly as one over the root of its angle.
           const corner = ROUTE.cornerSpeed * Math.sqrt(Math.PI / 2 / turn);
           speedLimit = Math.min(speedLimit, Math.sqrt(corner ** 2 + 2 * ROUTE.cornerBraking * Math.max(0, travelled - 6)));
@@ -312,7 +329,14 @@ export function followPath(state: VehicleState, path: readonly Point[]): PathGui
     }
     from = to;
   }
-  return { aim: aim ?? path[path.length - 1] ?? first, speedLimit };
+  const a = path[segment];
+  const b = path[segment + 1];
+  const length = a && b ? distance(a, b) : 0;
+  const dir =
+    a && b && length > 1e-6
+      ? { x: (b.x - a.x) / length, z: (b.z - a.z) / length }
+      : { x: Math.sin(state.heading), z: -Math.cos(state.heading) };
+  return { aim: aim ?? path[path.length - 1] ?? first, speedLimit, dir, straight };
 }
 
 export interface Steering {
@@ -356,4 +380,145 @@ export function interceptPoint(from: Point, speed: number, target: VehicleState,
     t = Math.min(maxTime, distance(from, { x: target.x + v.x * t, z: target.z + v.z * t }) / Math.max(speed, 5));
   }
   return { x: target.x + v.x * t, z: target.z + v.z * t };
+}
+
+/** Cars sorted into squares, so each police car only looks at the ones around it. */
+export class BodyGrid {
+  private static readonly CELL = 32;
+  private readonly cells = new Map<number, TrafficBody[]>();
+
+  private static key(cx: number, cz: number): number {
+    return (cx + 16384) * 32768 + cz + 16384;
+  }
+
+  clear(): void {
+    this.cells.clear();
+  }
+
+  add(body: TrafficBody): void {
+    if (!Number.isFinite(body.x) || !Number.isFinite(body.z)) return;
+    const key = BodyGrid.key(Math.floor(body.x / BodyGrid.CELL), Math.floor(body.z / BodyGrid.CELL));
+    const cell = this.cells.get(key);
+    if (cell) cell.push(body);
+    else this.cells.set(key, [body]);
+  }
+
+  /** Every car within `reach` metres of the point in x and z, and some a little farther. */
+  near(p: Point, reach: number): TrafficBody[] {
+    const out: TrafficBody[] = [];
+    const x1 = Math.floor((p.x + reach) / BodyGrid.CELL);
+    const z1 = Math.floor((p.z + reach) / BodyGrid.CELL);
+    for (let cx = Math.floor((p.x - reach) / BodyGrid.CELL); cx <= x1; cx += 1) {
+      for (let cz = Math.floor((p.z - reach) / BodyGrid.CELL); cz <= z1; cz += 1) {
+        const cell = this.cells.get(BodyGrid.key(cx, cz));
+        if (cell) for (const body of cell) out.push(body);
+      }
+    }
+    return out;
+  }
+}
+
+export const WEAVE = {
+  /** Sideways places tried, metres right of the wanted line: the line itself, the far lane, the shoulders. */
+  places: [0, 1.75, 3.5, 5.6, -2.1, -3.6, -5.5],
+  /** Looks this many seconds ahead, within these limits (m). */
+  lookTime: 1.7,
+  lookMin: 14,
+  lookMax: 50,
+  /** Air left beside a car, and the braking trusted when closing up on one (m, m/s²). */
+  clearance: 0.4,
+  /** Gap kept to a car ahead, and to one at a standstill, so there is room to pull out round it. */
+  gap: 1.2,
+  gapStanding: 6.5,
+  braking: 9,
+  /** Metres driven to move over: a run-up, and per metre sideways by speed, within these limits. */
+  runUp: 2.5,
+  slope: 0.2,
+  slopeMin: 1.8,
+  slopeMax: 4.5,
+  /** Costs, in m/s of lost speed: per metre off the line, per metre of changing one's mind, leaving the asphalt. */
+  offLine: 0.35,
+  change: 0.5,
+  offRoad: 9,
+} as const;
+
+export interface Weave {
+  /** Place to take, in metres right of the wanted line. */
+  readonly shift: number;
+  /** Speed that is safe behind whatever is still in the way there. */
+  readonly speedLimit: number;
+}
+
+/**
+ * Finds a way past the cars ahead. The wanted line runs along the unit vector `dir`; the car is
+ * `offset` metres right of it and was making for the place `shift`. Every place is judged by the
+ * speed the traffic there allows, and by what is in the way of moving over to it.
+ */
+export function weave(
+  state: VehicleState,
+  dir: Point,
+  offset: number,
+  shift: number,
+  wanted: number,
+  look: number,
+  bodies: readonly TrafficBody[],
+  onRoad: (shift: number) => boolean,
+): Weave {
+  const { bodyLength, bodyWidth } = GameConfig.vehicle;
+  const v = Math.max(3, Math.abs(state.speed));
+  const ahead: { gap: number; from: number; to: number; pace: number }[] = [];
+  for (const b of bodies) {
+    const dx = b.x - state.x;
+    const dz = b.z - state.z;
+    const along = dx * dir.x + dz * dir.z;
+    if (along < -5 || along > look + 6) continue;
+    const across = offset - dx * dir.z + dz * dir.x;
+    if (Math.abs(across - offset) > 14) continue;
+    const fx = Math.sin(b.heading);
+    const fz = -Math.cos(b.heading);
+    const cos = Math.abs(fx * dir.x + fz * dir.z);
+    const sin = Math.abs(-fx * dir.z + fz * dir.x);
+    const gap = along - (cos * b.length + sin * b.width) / 2 - bodyLength / 2;
+    if (along < 0 && gap < -bodyLength - b.length) continue;
+    const half = (sin * b.length + cos * b.width) / 2 + bodyWidth / 2 + WEAVE.clearance;
+    const pace = b.speed * (fx * dir.x + fz * dir.z);
+    // Crossing traffic: where it will be when the cars meet.
+    const meet = clamp(Math.max(0, gap) / Math.max(2, v - pace), 0, 1.5);
+    const y = across + b.speed * (-fx * dir.z + fz * dir.x) * meet;
+    ahead.push({ gap, from: y - half, to: y + half, pace });
+  }
+  if (ahead.length === 0) return { shift: 0, speedLimit: Infinity };
+
+  let best: Weave = { shift, speedLimit: 0 };
+  let bestCost = Infinity;
+  for (const place of WEAVE.places) {
+    const across = Math.abs(place - offset);
+    const run = Math.min(1, across) * WEAVE.runUp + across * clamp(v * WEAVE.slope, WEAVE.slopeMin, WEAVE.slopeMax);
+    const lo = Math.min(place, offset);
+    const hi = Math.max(place, offset);
+    let limit = Infinity;
+    let blocked = false;
+    for (const b of ahead) {
+      const there = place > b.from && place < b.to;
+      if (b.gap < -bodyLength * 0.75 && b.pace < v) continue;
+      // Something to pass before the car has moved over, or right beside it on that side.
+      const between = b.to > lo && b.from < hi && b.gap < run;
+      if (!there && !between) continue;
+      if (b.gap < 0.3 && across > 0.6 && !(offset > b.from && offset < b.to)) blocked = true;
+      // An oncoming car uses up the gap from its side too.
+      const room = Math.max(0, b.gap - (there && Math.abs(b.pace) < 1.5 ? WEAVE.gapStanding : WEAVE.gap) + Math.min(0, b.pace) * 1.3);
+      limit = Math.min(limit, Math.max(0, b.pace) + Math.sqrt(2 * WEAVE.braking * room));
+    }
+    const cost =
+      Math.max(0, wanted - limit) +
+      WEAVE.offLine * Math.abs(place) +
+      WEAVE.change * Math.abs(place - shift) +
+      (blocked ? 40 : 0) +
+      (onRoad(place) ? 0 : WEAVE.offRoad);
+    if (cost < bestCost) {
+      bestCost = cost;
+      best = { shift: place, speedLimit: limit };
+    }
+  }
+  return best;
 }

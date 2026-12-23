@@ -35,6 +35,9 @@ import { PoliceSirens } from "./police/Siren";
 import { CHASE, ChaseLevels, policeFor } from "./game/ChaseLevels";
 import { ChaseHud } from "./ui/ChaseHud";
 import { MiniMap } from "./ui/MiniMap";
+import { Traffic, TRAFFIC } from "./traffic/Traffic";
+import { TrafficFleet } from "./traffic/TrafficModels";
+import { distanceToBorder } from "./world/CityLimits";
 
 function start(): void {
   const container = document.getElementById("game");
@@ -116,12 +119,18 @@ function start(): void {
   const levels = new ChaseLevels();
   const chaseHud = new ChaseHud(document.body);
   const miniMap = new MiniMap(document.body, GameConfig.world.citySeed);
-  // Built when a level first needs them, then reused.
+  // Built as the levels need them, then reused.
   const policeModels: PoliceCarModel[] = [];
   const sirens = new PoliceSirens();
   // The two nearest cars' sirens sound. A car keeps its siren slot while it stays among them.
   const sirenSlots: [number, number] = [-1, -1];
   let rams = 0;
+  // Civilian cars driving around the player (see traffic/Traffic), switched off in most tests.
+  const trafficOn = !(import.meta.env.DEV && window.localStorage.getItem("escape.traffic") === "off");
+  const traffic = trafficOn ? new Traffic(world, GameConfig.world.citySeed) : null;
+  const trafficFleet = trafficOn ? new TrafficFleet(view.scene, TRAFFIC.count) : null;
+  traffic?.reset(vehicle.currentState);
+  let trafficHits = 0;
 
   const input = new InputManager(window);
 
@@ -200,6 +209,14 @@ function start(): void {
       chaseCamera.snap();
     },
     setFuel: (fraction: number): void => fuel.set(fraction),
+    setHealth: (value: number): void => {
+      health.reset();
+      health.apply(100 - value);
+    },
+    setLevel: (level: number): void => {
+      levels.startAt(level);
+      squad.reset(policeFor(level));
+    },
   };
   exposeDebugSnapshot(() => {
     view.camera.getWorldPosition(cameraWorld);
@@ -257,6 +274,9 @@ function start(): void {
       policeCount: squad.count,
       searching: squad.searching,
       minimapPolice: miniMap.policeShown,
+      traffic: (traffic?.cars ?? []).map((c) => ({ x: c.x, z: c.z, speed: c.speed, design: c.design, crashed: c.crashed })),
+      trafficHits,
+      borderDistance: distanceToBorder(vehicle.currentState.x, vehicle.currentState.z),
       drawCalls: view.renderer.info.render.calls,
       triangles: view.renderer.info.render.triangles,
     };
@@ -303,6 +323,7 @@ function start(): void {
       fuel.refill();
       ignition.reset(now);
       gearbox.reset();
+      traffic?.reset(vehicle.currentState);
       // The same level again, with the same number of police.
       levels.retry();
       squad.reset(policeFor(levels.level));
@@ -437,8 +458,8 @@ function start(): void {
         ? { ...result.state, speed: Math.sign(s) * Math.max(0, Math.abs(s) - ride.speedLoss) }
         : result.state;
       // The police drive, then any ram shoves the player's car.
-      const chase = policeOn ? squad.step(GameConfig.physicsStep, after, health.wrecked || levels.phase === "busted") : null;
-      const shoved = chase ? chase.player : after;
+      const chase = policeOn ? squad.step(GameConfig.physicsStep, after, health.wrecked || levels.phase === "busted", traffic?.cars) : null;
+      let shoved = chase ? chase.player : after;
       for (const event of chase?.events ?? []) {
         if (event.kind === "ram") {
           rams += 1;
@@ -450,6 +471,27 @@ function start(): void {
           const strength = Math.min(1, event.impact / 15) * Math.max(0, 1 - away / 60);
           if (strength > 0.08) carAudio.crash(event.what, strength, { part: event.part });
         }
+      }
+      // The civilian cars drive; hits shove them, the player and the police.
+      if (traffic) {
+        const flow = traffic.step(GameConfig.physicsStep, shoved, squad.units.map((unit) => unit.state));
+        shoved = flow.player;
+        const damages = new Map<number, number>();
+        for (const event of flow.events) {
+          if (event.kind === "player") {
+            trafficHits += 1;
+            health.apply(event.damage);
+            carAudio.crash("car", Math.min(1, event.impact / 12), { part: event.part });
+            continue;
+          }
+          if (event.kind === "police") damages.set(event.unit, (damages.get(event.unit) ?? 0) + event.damage);
+          const away = Math.hypot(event.x - after.x, event.z - after.z);
+          const strength = Math.min(1, event.impact / 15) * Math.max(0, 1 - away / 60);
+          if (strength > 0.08) carAudio.crash("car", strength, { part: event.part });
+        }
+        flow.police.forEach((state, index) => {
+          if (state !== squad.units[index]?.state) squad.knock(index, state, damages.get(index) ?? 0);
+        });
       }
       if (policeOn) {
         const change = levels.step(GameConfig.physicsStep, {
@@ -517,7 +559,7 @@ function start(): void {
       searching: squad.searching,
     }));
     const at = vehicle.currentState;
-    cockpit.setMapPosition(at.x, at.z, at.heading, now, mapPolice);
+    cockpit.setMapPosition(at.x, at.z, at.heading, now, mapPolice, traffic?.cars);
     // Third person has no dashboard, so its map, gear and speed are on the screen.
     miniMap.visible = started && viewMode === "chase";
     miniMap.update(now, {
@@ -528,6 +570,7 @@ function start(): void {
       manual: gearbox.mode === "manual",
       kmh: cockpit.readout.kmh,
       police: mapPolice,
+      traffic: traffic?.cars ?? [],
     });
 
     // Engine and tyre sounds follow the car; the engine sounds only while it runs (never when
@@ -551,11 +594,14 @@ function start(): void {
       running: started,
     });
 
+    if (traffic && trafficFleet) trafficFleet.update(started ? frameSeconds : 0, now, traffic.cars, world.isNight);
+
     // Police: cars, sirens, and the distance and direction of the nearest one.
     {
       const me = vehicle.currentState;
       const units = squad.units;
-      while (policeModels.length < units.length) {
+      // Built one per frame before the chase needs them, so its start does not stutter.
+      if (policeOn && policeModels.length < squad.count) {
         policeModels.push(new PoliceCarModel(view.scene, policeModels.length));
       }
       policeModels.forEach((model, i) => {

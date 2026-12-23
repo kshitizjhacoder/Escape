@@ -6,28 +6,37 @@ import type { EnginePower } from "../vehicle/Gearbox";
 import { type BodyPose, LEVEL_POSE } from "../vehicle/PlayerVehicle";
 import { Suspension } from "../vehicle/Suspension";
 import { NEUTRAL_INPUT, stepVehicle, type VehicleInput, type VehicleState } from "../vehicle/VehiclePhysics";
+import type { TrafficBody } from "../traffic/TrafficDesigns";
 import { BLOCK } from "../world/CityLayout";
 import type { Ground } from "../world/Ground";
 import { between, intBetween, seededRandom } from "../world/Random";
 import {
+  BodyGrid,
   clamp,
   clearLine,
   distance,
   followPath,
+  insideRing,
   inStreet,
   interceptPoint,
+  junctionAt,
   LANE_OFFSET,
   planRoute,
   type Point,
   roadAccess,
   steerTo,
+  streetX,
+  streetZ,
+  WEAVE,
+  weave,
 } from "./PoliceAI";
 
 /**
  * The police cars that hunt the player (more on each level): a "rammer" charges from behind (or
- * head-on), a "swerver" pulls alongside and swerves into the player's side. At most two attack
- * at once; the others hang back or cut off the way ahead. They drive with the same physics,
- * crash rules and suspension as the player's car.
+ * head-on), a "swerver" pulls alongside and swerves into the player's side. Two attack at once;
+ * the others hang back, take parallel streets, or wait in side streets ahead and drive out as the
+ * player comes by (one of them at a time). They drive with the same physics, crash rules and
+ * suspension as the player's car, and weave through the traffic.
  *
  * The player can escape: once every car is far away, or has lost sight of it, the squad is
  * `searching`. Then no car knows where the player is; they go to where it was last seen and
@@ -84,13 +93,13 @@ export const POLICE = {
   spawnSpeed: 14,
   /** Cars in a chase: the default, and the most. */
   defaultCount: 2,
-  maxCount: 6,
+  maxCount: 10,
 
   /** The player is lost when every working car is farther than `loseDistance`, or farther than
    * `blindDistance` without a clear line of sight for `blindTime`. */
-  loseDistance: 110,
-  blindDistance: 60,
-  blindTime: 3,
+  loseDistance: 150,
+  blindDistance: 85,
+  blindTime: 5,
   /** Found again within `foundDistance` in plain sight, or within `nearDistance` anyway. */
   foundDistance: 50,
   nearDistance: 25,
@@ -107,9 +116,36 @@ export const POLICE = {
   attackers: 2,
   supportGap: 20,
   supportStep: 8,
+  /** Nearer than that by more than this to a slow player, they back away. */
+  supportSlack: 5,
   /** This many of the others (0 to 2) drive for the parallel streets, this far ahead of the player. */
-  cutCars: 1,
+  cutCars: 2,
   cutAhead: 60,
+  /**
+   * Junctions ahead on the player's street that others make for: how many, how far short of one
+   * they wait, and how many seconds before the player arrives they drive out.
+   */
+  posts: 3,
+  postWait: 18,
+  postGo: 2,
+  /**
+   * With 3 or more cars, one that has dropped far behind is sent round to a side street ahead,
+   * hidden by the buildings, while the others still see the player: this often with 3 cars and
+   * with 10 (s), from this far behind, to a junction this far ahead, and no nearer than this (m).
+   */
+  sendEveryFew: 30,
+  sendEveryMany: 16,
+  sendBehind: 60,
+  sendAheadMin: 120,
+  sendAheadMax: 270,
+  sendClear: 95,
+
+  /**
+   * On a straight run the leading cars wind up: after this long without a turn (s) they get this
+   * much faster (m/s), a little more than the player. Turning shakes them off, a long street does not.
+   */
+  straightTime: 6,
+  straightBoost: 4.5,
 
   /** Strongest push (at rest; it fades to nothing at `accelFade`, as the player's does at 35),
    * braking, and the top speed. A strong push at speed would undo every corner the player takes well. */
@@ -137,10 +173,17 @@ export const POLICE = {
   lineMargin: 1.05,
   /** How often a unit looks and plans again. */
   thinkTime: 0.1,
+  /** How often it looks for a way through the traffic, and how long it trusts its list of walls nearby. */
+  weaveTime: 0.05,
+  nearTime: 0.25,
+  nearReach: 12,
   routeTime: 0.25,
 
   /** After a ram on a moving player, hang back this far for this long before the next charge. */
   hangBack: 9,
+  /** From a slow player it backs off this far, at this speed, so that it is not boxed in. */
+  roomFor: 14,
+  backSpeed: 5,
   cooldown: 4.5,
   /** A player slower than this is rammed by both units, which then reverse for another go. */
   slowPlayer: 5,
@@ -210,6 +253,13 @@ function relative(s: VehicleState, p: Point): { along: number; side: number } {
   return { along: dx * fx + dz * fz, side: -dx * fz + dz * fx };
 }
 
+/** Is any part of the collider within `reach` of the point? (Square, not round.) */
+function isNear(c: Collider, p: Point, reach: number): boolean {
+  return c.kind === "circle"
+    ? Math.abs(c.x - p.x) < reach + c.r && Math.abs(c.z - p.z) < reach + c.r
+    : c.minX < p.x + reach && c.maxX > p.x - reach && c.minZ < p.z + reach && c.maxZ > p.z - reach;
+}
+
 /** A contact between two cars, so one touch is counted once. */
 class ContactLatch {
   private apart = Infinity;
@@ -241,6 +291,9 @@ interface Order {
   readonly speed: number;
   /** Ignore the bend speed limit (a swerve throws the car at the grip limit). */
   readonly hard?: boolean;
+  /** Direction of the street it follows, and metres to its next bend. */
+  readonly dir?: Point;
+  readonly straight?: number;
 }
 
 class Unit implements PoliceUnit {
@@ -263,6 +316,20 @@ class Unit implements PoliceUnit {
   attacking = false;
   /** Place in the queue, nearest working car first. */
   rank = 0;
+  /** The junction ahead of the player it makes for, and seconds until the player gets there. */
+  post: Point | null = null;
+  postIn = 0;
+  /** Has driven out from its junction and is charging. */
+  cutting = false;
+  /** Weaving: metres right of the wanted line now and aimed for, and the speed the traffic allows. */
+  shift = 0;
+  shiftTo = 0;
+  shiftSpeed = Infinity;
+  weaveIn = 0;
+  /** Walls, trees and posts close by, where that was, and how old the list is. */
+  near: readonly Collider[] = [];
+  nearAt: Point = { x: Infinity, z: Infinity };
+  nearFor = 0;
   /** Where it searches, and for how long it has. */
   goal: Point | null = null;
   goalFor = 0;
@@ -318,6 +385,13 @@ class Unit implements PoliceUnit {
     this.goal = null;
     this.goalFor = 0;
     this.gliding = false;
+    this.post = null;
+    this.cutting = false;
+    this.shift = 0;
+    this.shiftTo = 0;
+    this.shiftSpeed = Infinity;
+    this.weaveIn = 0;
+    this.nearAt = { x: Infinity, z: Infinity };
     this.thinkIn = 0;
     this.routeIn = 0;
     this.cooldown = 0;
@@ -346,6 +420,15 @@ export class PoliceSquad {
   private lost = false;
   private lastKnown: Point = { x: 0, z: 0 };
   private assignIn = 0;
+  /** Seconds since a car last had the player in sight or close by, and until one is sent ahead. */
+  private unseenFor = 0;
+  private sendIn = 0;
+  /** The player's course, and seconds since it last turned off it. */
+  private course = 0;
+  private straightFor = 0;
+  /** Civilian and police cars, to drive round. */
+  private readonly grid = new BodyGrid();
+  private bodies: TrafficBody[] = [];
   /** The player's way since it left the streets, oldest first; the first is still on a street. */
   private crumbs: Point[] = [];
   private lastPlayer: Point | null = null;
@@ -386,12 +469,26 @@ export class PoliceSquad {
     this.met = false;
     this.lost = false;
     this.assignIn = 0;
+    this.unseenFor = 0;
+    this.sendIn = this.sendEvery;
+    this.straightFor = 0;
     this.crumbs = [];
     this.lastPlayer = null;
   }
 
-  /** One physics step, after the player's own step and world collisions. */
-  step(dt: number, player: VehicleState, playerWrecked: boolean): PoliceStep {
+  /** What a crash with a civilian car did to police car `index`: its new motion and the health lost. */
+  knock(index: number, state: VehicleState, damage: number): void {
+    const unit = this.squad[index];
+    if (!unit) return;
+    if (finite(state)) unit.state = state;
+    if (Number.isFinite(damage)) unit.car.apply(damage);
+  }
+
+  /**
+   * One physics step, after the player's own step and world collisions. `traffic` is only driven
+   * round here; crashes with it are worked out by the traffic itself (see `knock`).
+   */
+  step(dt: number, player: VehicleState, playerWrecked: boolean, traffic: readonly TrafficBody[] = []): PoliceStep {
     const events: PoliceEvent[] = [];
     if (!(dt > DT_EPS) || !Number.isFinite(dt) || !finite(player)) return { player, events };
 
@@ -403,6 +500,9 @@ export class PoliceSquad {
       this.countdown += dt;
       if (this.countdown < this.delay) return { player, events };
       this.lastKnown = { x: player.x, z: player.z };
+      this.sendIn = this.sendEvery;
+      this.course = player.heading;
+      this.fillGrid(traffic);
       for (let i = 0; i < this.size; i += 1) {
         const unit = new Unit(i % 2 === 0 ? "rammer" : "swerver", i);
         this.spawn(unit, player);
@@ -412,9 +512,11 @@ export class PoliceSquad {
       }
     }
 
+    this.fillGrid(traffic);
     this.dropCrumb(player);
     this.assess(dt, player);
     this.assign(dt, player);
+    this.sendAhead(dt, player);
     this.squad.forEach((unit, i) => {
       const d = distance(unit.state, player);
       // A wreck at rest needs no physics until something hits it.
@@ -445,6 +547,27 @@ export class PoliceSquad {
     return { player: next, events };
   }
 
+  /** Sorts every car on the road into the grid. */
+  private fillGrid(traffic: readonly TrafficBody[]): void {
+    this.grid.clear();
+    for (const body of traffic) this.grid.add(body);
+    const { bodyLength: length, bodyWidth: width } = GameConfig.vehicle;
+    this.bodies = this.squad.map((u) => ({
+      x: u.state.x,
+      z: u.state.z,
+      heading: u.state.heading,
+      speed: u.state.speed,
+      length,
+      width,
+    }));
+    for (const body of this.bodies) this.grid.add(body);
+  }
+
+  /** True if no car, civilian or police, is within `gap` of the point. */
+  private isFree(p: Point, gap: number): boolean {
+    return this.grid.near(p, gap).every((b) => distance(b, p) >= gap);
+  }
+
   // ---------------------------------------------------------------- spawning
 
   /** Puts a new unit on a street 80 to 130 m away, out of the player's view if possible. */
@@ -453,6 +576,8 @@ export class PoliceSquad {
     for (const apart of [POLICE.spawnApart, POLICE.spawnApart / 2, 8]) {
       if (this.placeOnStreet(unit, player, POLICE.spawnMin, POLICE.spawnMax, apart, false)) return;
     }
+    // A corner of the city full of cars: look farther out.
+    this.placeOnStreet(unit, player, POLICE.spawnMin, POLICE.spawnMax * 2, 8, false);
   }
 
   /**
@@ -467,6 +592,7 @@ export class PoliceSquad {
     const v = velocityOf(player);
     const consider = (x: number, z: number, alongZ: boolean): void => {
       const centre = { x, z };
+      if (!insideRing(centre)) return;
       const d = distance(centre, player);
       if (d < min || d > max) return;
       // Drive towards where the player is going to be, in the left lane of that direction.
@@ -476,14 +602,14 @@ export class PoliceSquad {
       const p = alongZ ? { x: x + dir * LANE_OFFSET, z } : { x, z: z - dir * LANE_OFFSET };
       const dPlaced = distance(p, player);
       if (dPlaced < min || dPlaced > max) return;
-      if (this.squad.some((u) => u !== unit && distance(p, u.state) < apart)) return;
+      if (this.squad.some((u) => u !== unit && distance(p, u.state) < apart) || !this.isFree(p, 8)) return;
       const facing = ((p.x - player.x) * ahead.x + (p.z - player.z) * ahead.z) / dPlaced;
       let score = 0.4 * dPlaced + 0.3 * Math.abs(alongZ ? x - player.x : z - player.z) + between(this.random, 0, 15);
-      // In front of the player: bad in plain sight, fine round a corner (the second car likes to cut in, the extra ones start behind).
+      // In front of the player: bad in plain sight, fine round a corner (some cars like to cut in, the others start behind).
       if (hidden && facing > -0.3) return;
       if (facing > -0.1) {
         const open = clearLine(player, p, colliders, 0);
-        score += open ? 200 : unit.index === 1 ? -10 : 25 + 35 * Math.min(1, Math.floor(unit.index / 2));
+        score += open ? 200 : unit.index % 3 === 1 ? -10 : unit.index < 2 ? 25 : 60;
       }
       if (!best || score < best.score) best = { p, heading, score };
     };
@@ -535,6 +661,11 @@ export class PoliceSquad {
   /** Is the player still in contact with the police, or has it got away? */
   private assess(dt: number, player: VehicleState): void {
     this.chaseFor += dt;
+    this.straightFor += dt;
+    if (Math.cos(player.heading - this.course) < 0.8 || Math.abs(player.speed) < POLICE.slowPlayer) {
+      this.course = player.heading;
+      this.straightFor = 0;
+    }
     if (this.chaseFor > POLICE.graceTime) this.met = true;
     let working = 0;
     let seen = false;
@@ -554,6 +685,7 @@ export class PoliceSquad {
       const away = d > POLICE.loseDistance || (d > POLICE.blindDistance && unit.blindFor >= POLICE.blindTime);
       if (!away) allLost = false;
     }
+    this.unseenFor = seen ? 0 : this.unseenFor + dt;
     if (!this.lost && seen) {
       // Off the streets, the place it left them is as good as it gets.
       const entry = this.crumbs[0];
@@ -571,6 +703,7 @@ export class PoliceSquad {
       unit.thinkIn = 0;
       unit.sees = false;
       unit.attacking = false;
+      unit.post = null;
       unit.goal = null;
     }
   }
@@ -591,6 +724,113 @@ export class PoliceSquad {
       unit.attacking = unit.sees && attackers < POLICE.attackers;
       if (unit.attacking) attackers += 1;
     });
+    this.takePosts(
+      working.map(({ unit }) => unit).filter((u) => u.rank >= POLICE.attackers && !u.attacking),
+      player,
+    );
+    // One car driving out in front of the player may attack as well.
+    const free = working.map(({ unit }) => unit).filter((u) => u.sees && !u.attacking);
+    const cutter = free.find((u) => u.cutting) ?? free.find((u) => u.post !== null);
+    for (const unit of this.squad) unit.cutting = unit === cutter;
+    if (cutter) cutter.attacking = true;
+  }
+
+  /** The junctions ahead on a moving player's street, nearest first. */
+  private junctionsAhead(player: VehicleState, most: number): Point[] {
+    const v = velocityOf(player);
+    if (Math.hypot(v.x, v.z) < POLICE.slowPlayer || !inStreet(player)) return [];
+    const out: Point[] = [];
+    const alongZ = Math.abs(v.z) >= Math.abs(v.x);
+    for (let i = 0; out.length < most && i <= most + 1; i += 1) {
+      const p = alongZ
+        ? { x: streetX(player.x), z: (Math.round(player.z / BLOCK - 0.5) + 0.5 + Math.sign(v.z) * i) * BLOCK }
+        : { x: (Math.round(player.x / BLOCK) + Math.sign(v.x) * i) * BLOCK, z: streetZ(player.z) };
+      if (!insideRing(p)) break;
+      const ahead = alongZ ? (p.z - player.z) * Math.sign(v.z) : (p.x - player.x) * Math.sign(v.x);
+      if (ahead > 12) out.push(p);
+    }
+    return out;
+  }
+
+  /** Gives the supporting cars junctions ahead that they can reach before the player does, one car each. */
+  private takePosts(cars: readonly Unit[], player: VehicleState): void {
+    const junctions = this.junctionsAhead(player, POLICE.posts);
+    const speed = Math.abs(player.speed);
+    const taken = new Set<number>();
+    for (const unit of this.squad) if (!cars.includes(unit)) unit.post = null;
+    for (const unit of cars) {
+      const kept = unit.post;
+      unit.post = null;
+      let choice = -1;
+      junctions.forEach((p, i) => {
+        if (taken.has(i)) return;
+        const arrives = distance(player, p) / speed;
+        // Along the grid; a car already on its way keeps its junction while it can.
+        const way = Math.abs(unit.state.x - p.x) + Math.abs(unit.state.z - p.z);
+        const mine = kept !== null && distance(kept, p) < 1;
+        if (way / POLICE.supportSpeed > arrives + (mine ? 1.5 : 0) || (choice >= 0 && !mine)) return;
+        choice = i;
+        unit.postIn = arrives;
+      });
+      if (choice < 0) continue;
+      taken.add(choice);
+      unit.post = junctions[choice] ?? null;
+    }
+  }
+
+  /** Seconds between two cars being sent ahead, shorter the bigger the squad. */
+  private get sendEvery(): number {
+    const t = clamp((this.size - 3) / (POLICE.maxCount - 3), 0, 1);
+    return POLICE.sendEveryFew + (POLICE.sendEveryMany - POLICE.sendEveryFew) * t;
+  }
+
+  /**
+   * Sends a car that has dropped behind round to a side street ahead of the player, where the
+   * buildings hide it. Only while another car is on the player's tail: it never helps the police
+   * to find the player again, and it does not keep the chase alive by itself.
+   */
+  private sendAhead(dt: number, player: VehicleState): void {
+    if (this.size < 3 || this.lost || !this.met) return;
+    this.sendIn -= dt;
+    if (this.sendIn > 0) return;
+    if (this.unseenFor > 0.5 || Math.abs(player.speed) < 10) return;
+    // Whatever comes of it, do not ask again at once.
+    this.sendIn = 0.5;
+    let unit: Unit | null = null;
+    for (const u of this.squad) {
+      if (u.wrecked || u.rank < POLICE.attackers || u.post) continue;
+      const at = relative(player, u.state);
+      if (at.along > -20 || distance(u.state, player) < POLICE.sendBehind) continue;
+      if (!unit || u.rank > unit.rank) unit = u;
+    }
+    if (!unit) return;
+    const colliders = this.world.collidersNear(player.x, player.z);
+    const v = velocityOf(player);
+    const alongZ = Math.abs(v.z) >= Math.abs(v.x);
+    const first = this.random() < 0.5 ? 1 : -1;
+    for (const junction of this.junctionsAhead(player, 4)) {
+      const d = distance(junction, player);
+      if (d < POLICE.sendAheadMin || d > POLICE.sendAheadMax) continue;
+      if (this.squad.some((u) => u.post && distance(u.post, junction) < 1)) continue;
+      // Far enough back to roll up to the junction about when the player does.
+      const back = clamp((d / Math.abs(player.speed)) * 11, 40, 85);
+      for (const side of [first, -first]) {
+        const x = junction.x + (alongZ ? side * back : 0);
+        const z = junction.z + (alongZ ? 0 : side * back);
+        if (!insideRing({ x, z })) continue;
+        // Left of the way it drives, which is back towards the junction.
+        const p = alongZ ? { x, z: z + side * LANE_OFFSET } : { x: x - side * LANE_OFFSET, z };
+        if (distance(p, player) < POLICE.sendClear || clearLine(player, p, colliders, 0) || !this.isFree(p, 9)) continue;
+        const heading = alongZ ? (-side * Math.PI) / 2 : side > 0 ? 0 : Math.PI;
+        unit.place({ ...p, heading, speed: POLICE.spawnSpeed }, this.world);
+        // It has not seen the player itself yet, so it does not count as being in contact.
+        unit.blindFor = Infinity;
+        unit.post = junction;
+        unit.postIn = d / Math.abs(player.speed);
+        this.sendIn = this.sendEvery;
+        return;
+      }
+    }
   }
 
   /** The next place to look: first where the player was last seen, then junctions around there. */
@@ -598,15 +838,13 @@ export class PoliceSquad {
     const reached = unit.goal !== null && distance(unit.state, unit.goal) < POLICE.searchReach;
     if (unit.goal && !reached && unit.goalFor < POLICE.searchGoalTime) return unit.goal;
     const first = unit.goal === null && unit.rank < 2;
-    const kx = Math.round(this.lastKnown.x / BLOCK);
-    const kz = Math.round(this.lastKnown.z / BLOCK - 0.5);
     let next = this.lastKnown;
     // Another junction than the one it is at; a few tries are always enough.
     for (let i = 0; !first && i < 8; i += 1) {
-      next = {
-        x: (kx + intBetween(this.random, -1, 1)) * BLOCK,
-        z: (kz + intBetween(this.random, -1, 1) + 0.5) * BLOCK,
-      };
+      next = junctionAt(
+        this.lastKnown.x + intBetween(this.random, -1, 1) * BLOCK,
+        this.lastKnown.z + intBetween(this.random, -1, 1) * BLOCK,
+      );
       if (distance(next, unit.state) > POLICE.searchReach * 2) break;
     }
     unit.goal = next;
@@ -764,17 +1002,18 @@ export class PoliceSquad {
     return this.along(here, goal, colliders);
   }
 
-  /** A junction ahead of a moving player, one street over, for the third and fourth car; null for the others. */
+  /** Where a supporting car heads: its junction, else a street parallel to the player's; null for the others. */
   private cutOff(unit: Unit, player: VehicleState): Point | null {
+    if (unit.post) return unit.post;
     const slot = unit.rank - POLICE.attackers;
     if (slot < 0 || slot >= POLICE.cutCars || Math.abs(player.speed) < POLICE.slowPlayer) return null;
     const v = velocityOf(player);
     const alongZ = Math.abs(v.z) >= Math.abs(v.x);
-    const reach = POLICE.cutAhead;
     const side = slot === 0 ? BLOCK : -BLOCK;
-    const x = player.x + (alongZ ? side : Math.sign(v.x) * reach);
-    const z = player.z + (alongZ ? Math.sign(v.z) * reach : side);
-    const junction = { x: Math.round(x / BLOCK) * BLOCK, z: (Math.round(z / BLOCK - 0.5) + 0.5) * BLOCK };
+    const junction = junctionAt(
+      player.x + (alongZ ? side : Math.sign(v.x) * POLICE.cutAhead),
+      player.z + (alongZ ? Math.sign(v.z) * POLICE.cutAhead : side),
+    );
     // Already there: go and meet the player.
     return distance(unit.state, junction) < 30 ? null : junction;
   }
@@ -794,11 +1033,18 @@ export class PoliceSquad {
     if (this.lost) {
       // Replans at once when it has reached its goal.
       this.searchGoal(unit);
-      return { aim: guide.aim, speed: Math.min(POLICE.searchSpeed, guide.speedLimit) };
+      return { ...guide, speed: Math.min(POLICE.searchSpeed, guide.speedLimit) };
+    }
+    if (unit.post) {
+      // Roll up to the junction, wait short of it, and drive out as the player gets there.
+      const left = distance(unit.state, unit.post) - POLICE.postWait;
+      const go = unit.postIn < POLICE.postGo;
+      const speed = go ? POLICE.topSpeed : left > 0 ? Math.sqrt(2 * 5 * left) : 0;
+      return { ...guide, speed: speed < 1.5 ? 0 : Math.min(speed, this.topOf(unit), guide.speedLimit) };
     }
     const far = distance(unit.state, player);
     const chase = Math.max(18, Math.abs(player.speed) + POLICE.overspeed + POLICE.overspeedPerMetre * far);
-    return { aim: guide.aim, speed: Math.min(this.topOf(unit), chase, guide.speedLimit) };
+    return { ...guide, speed: Math.min(this.topOf(unit), chase, guide.speedLimit) };
   }
 
   /** In sight, but two others are attacking: follow at a distance, or stand by near a slow player. */
@@ -806,6 +1052,7 @@ export class PoliceSquad {
     const v = velocityOf(player);
     const away = (v.x * (player.x - unit.state.x) + v.z * (player.z - unit.state.z)) / Math.max(d, 0.1);
     const gap = d - (POLICE.supportGap + POLICE.supportStep * Math.max(0, unit.rank - POLICE.attackers));
+    if (Math.hypot(v.x, v.z) <= POLICE.slowPlayer && gap < -POLICE.supportSlack) return { aim: player, speed: -POLICE.backSpeed };
     const speed =
       Math.hypot(v.x, v.z) > POLICE.slowPlayer ? Math.max(0, away) + 0.6 * gap : gap > 0 ? Math.sqrt(2 * 5 * gap) : 0;
     return { aim: player, speed: speed < 1 ? 0 : Math.min(speed, this.topOf(unit)) };
@@ -814,7 +1061,8 @@ export class PoliceSquad {
   /** A car's top speed now. */
   private topOf(unit: Unit): number {
     if (!unit.met && this.chaseFor < POLICE.openingTime) return POLICE.openingSpeed;
-    return unit.rank < POLICE.attackers ? POLICE.topSpeed : POLICE.supportSpeed;
+    if (unit.rank >= POLICE.attackers) return unit.post ? POLICE.topSpeed : POLICE.supportSpeed;
+    return POLICE.topSpeed + (this.straightFor > POLICE.straightTime ? POLICE.straightBoost : 0);
   }
 
   private attack(unit: Unit, player: VehicleState, d: number, dt: number): Order {
@@ -837,8 +1085,8 @@ export class PoliceSquad {
         speed: clamp(away + 0.6 * (d - POLICE.hangBack), 0, this.topOf(unit)),
       };
     }
-    // Beside a slow player: wait for the next charge at a distance, leaving it a chance to get away.
-    if (unit.cooldown > 0 && d < POLICE.hangBack + 3) return { aim: player, speed: 0 };
+    // Beside a slow player: back off and wait for the next charge at a distance, leaving it a chance to get away.
+    if (unit.cooldown > 0 && d < POLICE.roomFor + 3) return { aim: player, speed: d < POLICE.roomFor ? -POLICE.backSpeed : 0 };
     const slowest = away < -3 ? POLICE.minChargeHeadOn : POLICE.minCharge;
     const speed = clamp(away + POLICE.overspeed + POLICE.overspeedPerMetre * d, slowest, this.topOf(unit));
     return { aim: interceptPoint(unit.state, Math.max(Math.abs(unit.state.speed), speed), player, 1.5), speed };
@@ -916,27 +1164,14 @@ export class PoliceSquad {
   private obey(unit: Unit, order: Order, dt: number, player: VehicleState): void {
     let { aim, speed } = order;
     const state = unit.state;
-    // The nearest other car ahead in the way: go round it if it is slow, else do not run into it.
-    let nearest = Infinity;
-    let inWay: { other: Unit; at: { along: number; side: number } } | null = null;
-    for (const other of this.squad) {
-      if (other === unit) continue;
-      const at = relative(state, other.state);
-      if (at.along > 1 && at.along < 14 && Math.abs(at.side) < 2.3 && at.along < nearest) {
-        nearest = at.along;
-        inWay = { other, at };
-      }
+    if (speed < 0) {
+      this.backAway(unit, aim, speed);
+      return;
     }
-    if (inWay) {
-      const { other, at } = inWay;
-      if (distance(state, player) > 6) {
-        const slower = other.state.speed < state.speed - 1 || other.wrecked;
-        if (slower) {
-          const swing = (at.side > 0 ? -1 : 1) * 3;
-          aim = { x: aim.x + Math.cos(state.heading) * swing, z: aim.z + Math.sin(state.heading) * swing };
-        }
-        if (!other.wrecked && other.state.speed > 2) speed = Math.min(speed, other.state.speed + 0.8 * (at.along - 6));
-      }
+    if (!order.hard) {
+      const way = this.findWay(unit, order, dt, player);
+      aim = way.aim;
+      speed = Math.min(speed, way.speed);
     }
 
     const s = steerTo(state, aim);
@@ -953,6 +1188,74 @@ export class PoliceSquad {
     const slowPlayer = Math.abs(player.speed) < POLICE.slowPlayer;
     unit.circleFor = s.outOfReach && slowPlayer && unit.sees ? unit.circleFor + dt : 0;
     if (unit.slowFor > POLICE.stuckTime || unit.circleFor > POLICE.circleTime) this.startReverse(unit, s.bearing);
+  }
+
+  /** Backs straight away from a point in front of the car, unless there is a car close behind. */
+  private backAway(unit: Unit, from: Point, speed: number): void {
+    const s = unit.state;
+    unit.idleFor = 0;
+    unit.slowFor = 0;
+    const fx = Math.sin(s.heading);
+    const fz = -Math.cos(s.heading);
+    const own = this.bodies[unit.index];
+    const facing = relative(s, from).along > 0;
+    const blocked = this.grid.near({ x: s.x - fx * 6, z: s.z - fz * 6 }, 5).some((b) => {
+      const at = relative(s, b);
+      return b !== own && at.along < -2 && at.along > -9 && Math.abs(at.side) < 2;
+    });
+    this.control(unit, !facing || blocked || unit.touching ? 0 : speed, 0);
+  }
+
+  /** Moves the aim sideways round other cars, and holds the speed down behind the ones it cannot pass. */
+  private findWay(unit: Unit, order: Order, dt: number, player: VehicleState): { aim: Point; speed: number } {
+    const state = unit.state;
+    const toAim = distance(state, order.aim);
+    if (toAim < 0.5) return order;
+    // On a street, places are measured from the lane; near a bend and when charging, from the line to the aim.
+    const follows = order.dir !== undefined && (order.straight ?? 0) > toAim;
+    const dir =
+      follows && order.dir ? order.dir : { x: (order.aim.x - state.x) / toAim, z: (order.aim.z - state.z) / toAim };
+    const offset = follows ? -(state.x - order.aim.x) * dir.z + (state.z - order.aim.z) * dir.x : 0;
+    const v = Math.abs(state.speed);
+    unit.weaveIn -= dt;
+    if (unit.weaveIn <= 0) {
+      unit.weaveIn = POLICE.weaveTime;
+      const toPlayer = distance(state, player);
+      let look = clamp(v * WEAVE.lookTime, WEAVE.lookMin, WEAVE.lookMax);
+      // Nothing beyond the player is in the way, and nothing far beyond the next bend.
+      if (unit.sees) look = Math.min(look, toPlayer - 4);
+      look = Math.min(look, (order.straight ?? Infinity) + 8);
+      const own = this.bodies[unit.index];
+      const centre = { x: state.x + (dir.x * look) / 2, z: state.z + (dir.z * look) / 2 };
+      const bodies = look > 3 ? this.grid.near(centre, look / 2 + 5).filter((b) => b !== own) : [];
+      const onRoad = (place: number): boolean => {
+        const right = place - offset + Math.sign(place) * 0.8;
+        const ahead = Math.min(look, 10);
+        const x = state.x + dir.x * ahead - dir.z * right;
+        const z = state.z + dir.z * ahead + dir.x * right;
+        return this.world.groundAt(x, z) === "asphalt";
+      };
+      const found = weave(state, dir, offset, unit.shiftTo, order.speed, look, bodies, onRoad);
+      unit.shiftTo = found.shift;
+      unit.shiftSpeed = found.speedLimit;
+    }
+    const most = clamp(v * 0.24, 4, 5.5) * dt;
+    unit.shift += clamp(unit.shiftTo - unit.shift, -most, most);
+    return {
+      aim: { x: order.aim.x - dir.z * unit.shift, z: order.aim.z + dir.x * unit.shift },
+      speed: unit.shiftSpeed,
+    };
+  }
+
+  /** The walls, trees and posts close to a unit: a short list, looked up again now and then. */
+  private wallsAt(unit: Unit, p: Point, dt: number): readonly Collider[] {
+    unit.nearFor += dt;
+    if (unit.nearFor > POLICE.nearTime || Math.abs(p.x - unit.nearAt.x) > 4 || Math.abs(p.z - unit.nearAt.z) > 4) {
+      unit.near = this.world.collidersNear(p.x, p.z).filter((c) => isNear(c, p, POLICE.nearReach));
+      unit.nearAt = { x: p.x, z: p.z };
+      unit.nearFor = 0;
+    }
+    return unit.near;
   }
 
   private startReverse(unit: Unit, bearing: number): void {
@@ -1012,7 +1315,7 @@ export class PoliceSquad {
           drag: 0,
         };
     const moved = stepVehicle(before, unit.input, dt, this.world.groundAt(before.x, before.z), power);
-    const result = resolveCollisions(moved, this.world.collidersNear(moved.x, moved.z), unit.touching);
+    const result = resolveCollisions(moved, this.wallsAt(unit, moved, dt), unit.touching);
     if (result.hit && !unit.touching && result.what && result.impact >= DAMAGE_THRESHOLD) {
       events.push({
         kind: "crash",
@@ -1031,6 +1334,7 @@ export class PoliceSquad {
       const dz = result.point ? result.point.z - result.state.z : -Math.cos(before.heading);
       const length = Math.hypot(dx, dz) || 1;
       this.world.knockDown(result.knockedDown, dx / length, dz / length);
+      unit.nearFor = Infinity;
     }
     unit.touching = result.hit;
 

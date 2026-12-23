@@ -7,9 +7,11 @@ import {
   isPark,
   LOT_GROUND,
   LOT_HALF,
+  ROAD_HALF_WIDTH,
   SIDEWALK,
   zoneOf,
 } from "./CityLayout";
+import { RING_X, RING_Z } from "./CityLimits";
 
 /**
  * What the tyres are on. Drawn and driven the same way:
@@ -50,6 +52,9 @@ export function isGreenBlock(seed: number, bi: number, bj: number): boolean {
  * What the ground is at world point (x, z) in the city with this seed. Pure and cheap: call it
  * every frame for the car. It matches what `CityWorld` draws (a building's footprint reports
  * the ground under it, but the car cannot get there).
+ *
+ * This is the street plan without its edge, as if the city never ended; `cityGroundAt` is the
+ * same with the border.
  */
 export function groundAt(seed: number, x: number, z: number): Ground {
   if (isOnRoad(x, z)) return "asphalt";
@@ -90,6 +95,26 @@ export function heightAt(seed: number, x: number, z: number): number {
   }
   if (isPark(seed, bi, bj) && Math.min(ax, az) <= PARK_PATH_HALF) return LOT_GROUND + PARK_PATH_RISE;
   return LOT_GROUND;
+}
+
+/** Width of the kerb stone along the outside of the ring road (the grass verge starts behind it). */
+export const RING_KERB = 0.35;
+
+/** How far outside the ring road's outer kerb (x, z) is, in metres; 0 or less on it and in the city. */
+function beyondRing(x: number, z: number): number {
+  return Math.max(Math.abs(x) - RING_X, Math.abs(z) - RING_Z) - ROAD_HALF_WIDTH;
+}
+
+/** `groundAt` with the edge of the city: outside the ring road there is a kerb stone, then only grass. */
+export function cityGroundAt(seed: number, x: number, z: number): Ground {
+  const out = beyondRing(x, z);
+  if (out <= 0) return groundAt(seed, x, z);
+  return out <= RING_KERB ? "sidewalk" : "grass";
+}
+
+/** `heightAt` with the edge of the city: the kerb, the verge and the grass beyond the wall are level. */
+export function cityHeightAt(seed: number, x: number, z: number): number {
+  return beyondRing(x, z) > 0 ? CURB_HEIGHT : heightAt(seed, x, z);
 }
 
 /**

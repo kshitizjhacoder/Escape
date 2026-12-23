@@ -1,20 +1,28 @@
 import { expect, test, type Page, type TestInfo } from "@playwright/test";
+import { BLOCK } from "../../src/world/CityLayout";
+import { RING_X } from "../../src/world/CityLimits";
 
 /**
  * The rules of the chase: leave the police behind and stay hidden for the cool-down to escape and
  * go up a level (one more police car, full tank, repaired car); run out of fuel or wreck the car
  * and it is a bust, which R retries on the same level.
  *
- * `placeCar` and `setFuel` (development builds only) stand in for minutes of driving.
+ * `placeCar`, `setFuel`, `setHealth` and `setLevel` (development builds only) stand in for minutes of driving.
  */
 
-// The config switches the police off for every other spec; here they are on.
+// The config switches police and civilian traffic off for the other specs; here the police are on.
 test.use({ storageState: { cookies: [], origins: [] } });
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => window.localStorage.setItem("escape.traffic", "off"));
+});
 
 // Software rendering runs at 1 to 3 FPS and game time then runs up to four times slower than real
 // time (12 s of cool-down can take a minute), so every wait is for a state, with a generous limit.
 test.describe.configure({ timeout: 420_000 });
 const SLOW = 180_000;
+
+/** A street far from the start (x = 0), where the police do not come within a cool-down, but inside the border. */
+const FAR_X = Math.min(1500, RING_X - BLOCK);
 
 type Phase = "free" | "chase" | "cooldown" | "escaped" | "busted";
 
@@ -146,7 +154,7 @@ async function leavePoliceBehind(page: Page, level: number, x: number): Promise<
       return Math.min(...s.police.map((p) => Math.hypot(p.x - s.x, p.z - s.z)));
     }, { timeout: SLOW })
     .toBeLessThan(45);
-  // The left lane of a street 1.5 km or more away, in the middle of a block.
+  // The left lane of the street at `x`, in the middle of a block.
   await placeCar(page, x - 1.75, 0);
   await expectPhase(page, "cooldown", level);
 }
@@ -171,7 +179,7 @@ test.describe("chase levels", () => {
     await expect(page.locator("#chase-cooldown")).toBeHidden();
 
     // Timing sensitive: from here to "chase" again must take less than the 12 s of cool-down.
-    await leavePoliceBehind(page, 1, 1500);
+    await leavePoliceBehind(page, 1, FAR_X);
     const cooling = await page.evaluate(() => {
       const s = window.__ESCAPE_DEBUG__?.snapshot() as unknown as Snapshot;
       const box = document.getElementById("chase-cooldown");
@@ -224,7 +232,7 @@ test.describe("chase levels", () => {
     // Something to repair and refuel: a ram, and a third of a tank.
     await expect.poll(async () => (await snapshot(page)).health, { timeout: SLOW }).toBeLessThan(100);
     await setFuel(page, 0.3);
-    await leavePoliceBehind(page, 1, 1500);
+    await leavePoliceBehind(page, 1, FAR_X);
     const hidden = await snapshot(page);
     expect(hidden.health).toBeLessThan(100);
     expect(hidden.fuel).toBeLessThanOrEqual(0.3);
@@ -256,7 +264,7 @@ test.describe("chase levels", () => {
     await shot(page, testInfo, "level-2-chase");
 
     // The cool-down is longer on level 2. Then out of fuel in the chase: a bust.
-    await leavePoliceBehind(page, 2, -1500);
+    await leavePoliceBehind(page, 2, -FAR_X);
     log = (await recorder(page)).entries;
     const longer = log.find((e) => e.phase === "cooldown" && e.level === 2);
     expect(longer?.cooldownLeft).toBeGreaterThan(13);
@@ -318,14 +326,13 @@ test.describe("chase levels", () => {
     expect(problems).toEqual([]);
   });
 
-  // Timing sensitive, and the longest wait: the police need a dozen or so rams on the parked car.
   test("wrecking the car in a chase is a bust, and R repairs it", async ({ page }, testInfo) => {
-    test.setTimeout(900_000);
     const problems = await openGame(page);
     await startChase(page, 1, 2);
-    await expect
-      .poll(async () => (await snapshot(page)).wrecked, { timeout: 600_000, intervals: [1000] })
-      .toBe(true);
+    // Nearly wrecked, so a ram or two finish it.
+    await page.evaluate(() => window.__ESCAPE_DEBUG__?.setHealth(5));
+    expect((await snapshot(page)).wrecked).toBe(false);
+    await expect.poll(async () => (await snapshot(page)).wrecked, { timeout: SLOW }).toBe(true);
     await expectPhase(page, "busted", 1);
     const s = await snapshot(page);
     expect(s.rams).toBeGreaterThan(0);
@@ -344,4 +351,23 @@ test.describe("chase levels", () => {
     expect(after.policeCount).toBe(2);
     expect(problems).toEqual([]);
   });
+
+  for (const level of [9, 12]) {
+    test(`level ${level} has ten police cars, the most there are`, async ({ page }, testInfo) => {
+      const problems = await openGame(page);
+      await page.evaluate((n) => window.__ESCAPE_DEBUG__?.setLevel(n), level);
+      await expect(page.locator("#chase-level")).toHaveText(`LEVEL ${level} · 10 POLICE`);
+      await expectPhase(page, "free", level);
+      await startChase(page, level, 10);
+      await shot(page, testInfo, `level-${level}-chase`);
+
+      // R retries it with the same ten.
+      await page.keyboard.press("KeyR", { delay: 150 });
+      await expectPhase(page, "free", level);
+      const s = await snapshot(page);
+      expect(s.police).toHaveLength(0);
+      expect(s.policeCount).toBe(10);
+      expect(problems).toEqual([]);
+    });
+  }
 });

@@ -80,6 +80,17 @@ export interface DebugSnapshot {
   readonly searching: boolean;
   /** Police markers drawn on the third-person minimap. */
   readonly minimapPolice: number;
+  /** Civilian cars around the player, and how often the player has hit one. */
+  readonly traffic: readonly {
+    readonly x: number;
+    readonly z: number;
+    readonly speed: number;
+    readonly design: number;
+    readonly crashed: boolean;
+  }[];
+  readonly trafficHits: number;
+  /** Metres to the city border wall. */
+  readonly borderDistance: number;
   /** Engine state ("off", "cranking" or "running") and fuel left (0 to 1). */
   readonly ignition: "off" | "cranking" | "running";
   readonly fuel: number;
@@ -90,10 +101,12 @@ export interface DebugSnapshot {
   readonly triangles: number;
 }
 
-/** Shortcuts for tests: put the car somewhere (stopped), or set the fuel (0 to 1). */
+/** Shortcuts for tests: place the car (stopped), set fuel (0 to 1), health (0 to 100) or the level. */
 export interface DebugActions {
   placeCar(x: number, z: number, heading?: number): void;
   setFuel(fraction: number): void;
+  setHealth(value: number): void;
+  setLevel(level: number): void;
 }
 
 declare global {

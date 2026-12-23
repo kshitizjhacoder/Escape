@@ -1,4 +1,6 @@
 import { expect, test, type Page, type TestInfo } from "@playwright/test";
+import { BLOCK } from "../../src/world/CityLayout";
+import { RING_X } from "../../src/world/CityLimits";
 
 /**
  * The minimap of the third-person view: the map, the gear and the speed, and the police on it.
@@ -87,7 +89,7 @@ async function expectGear(page: Page, gear: string): Promise<void> {
     .toBe(`${gear} shown as ${gear}`);
 }
 
-// The police stay off here (the config's default), so nothing rams the car.
+// Police and traffic stay off here (the config's default), so nothing hits the car.
 test.describe("minimap", () => {
   test("shows in third person, hides in the cockpit view, and comes back", async ({ page }, testInfo) => {
     const problems = await openGame(page);
@@ -148,8 +150,22 @@ test.describe("minimap", () => {
 });
 
 test.describe("police on the minimap", () => {
-  // The config switches the police off; here they are on.
+  // The config switches police and civilian traffic off; here the police are on.
   test.use({ storageState: { cookies: [], origins: [] } });
+  test.beforeEach(async ({ page }) => {
+    await page.addInitScript(() => window.localStorage.setItem("escape.traffic", "off"));
+  });
+
+  test("marks all ten police cars of level 9", async ({ page }, testInfo) => {
+    const problems = await openGame(page);
+    await page.evaluate(() => window.__ESCAPE_DEBUG__?.setLevel(9));
+    await page.keyboard.down("KeyW");
+    await expect.poll(async () => (await snapshot(page)).police.length, { timeout: 120_000 }).toBe(10);
+    await page.keyboard.up("KeyW");
+    await expect.poll(async () => (await snapshot(page)).minimapPolice, { timeout: 30_000 }).toBe(10);
+    await shot(page, testInfo, "minimap-ten-police");
+    expect(problems).toEqual([]);
+  });
 
   test("marks every police car, near and far off, and none once the chase is over", async ({ page }, testInfo) => {
     const problems = await openGame(page);
@@ -162,15 +178,10 @@ test.describe("police on the minimap", () => {
     await expect.poll(async () => (await snapshot(page)).minimapPolice, { timeout: 30_000 }).toBe(2);
     await shot(page, testInfo, "minimap-police");
 
-    // Some 600 m further up the street both cars are far off the map (260 m across), and still
+    // On a street at least 500 m away (inside the border) both cars are far off the map (260 m across), and still
     // marked (on its edge). Timing sensitive: they come after the player at up to 33 m/s, so they
-    // are more than 200 m away for at least 6 s of game time.
-    await page.evaluate(() => {
-      const debug = window.__ESCAPE_DEBUG__;
-      if (!debug) throw new Error("debug hook missing");
-      const s = debug.snapshot();
-      debug.placeCar(-1.75, Math.round(s.z / 100) * 100 - 600, 0);
-    });
+    // are more than 200 m away for some 8 s of game time at least.
+    await page.evaluate((x) => window.__ESCAPE_DEBUG__?.placeCar(x, 0, 0), Math.min(1500, RING_X - BLOCK) - 1.75);
     await expect
       .poll(async () => {
         const s = await snapshot(page);
