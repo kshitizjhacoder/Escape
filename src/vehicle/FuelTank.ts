@@ -56,6 +56,11 @@ export class FuelTank {
     this.level = Math.max(0, this.level - burnRate(rpmFraction, throttle) * dt);
   }
 
+  /** Set the level directly (dev and tests). */
+  set(fraction: number): void {
+    this.level = clamp01(fraction);
+  }
+
   refill(): void {
     this.level = 1;
   }

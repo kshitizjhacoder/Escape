@@ -13,6 +13,12 @@ export default defineConfig({
     baseURL: `http://127.0.0.1:${PORT}/`,
     trace: "retain-on-failure",
     screenshot: "only-on-failure",
+    // Police off by default, so they do not ram the car while other features are tested.
+    // police.spec.ts switches them back on.
+    storageState: {
+      cookies: [],
+      origins: [{ origin: `http://127.0.0.1:${PORT}`, localStorage: [{ name: "escape.police", value: "off" }] }],
+    },
   },
   projects: [
     {

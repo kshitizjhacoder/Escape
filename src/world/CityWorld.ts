@@ -328,6 +328,9 @@ interface LoadedBlock {
  *   first, a few per frame), and blocks that fall behind are removed. A block is the same every
  *   time it is built, because its layout comes from the city seed and its position.
  */
+/** How many blocks' surroundings `collidersNear` remembers. */
+const NEAR_CACHE_SIZE = 8;
+
 export class CityWorld {
   private readonly ground: THREE.Mesh;
   private readonly streets = new THREE.Group();
@@ -336,8 +339,8 @@ export class CityWorld {
   private readonly materials: Record<Surface, THREE.Material>;
   private centre: { bi: number; bj: number } | null = null;
   private pending = 0;
-  private nearKey = "";
-  private near: Collider[] = [];
+  /** Solid things around recently asked blocks (the player and the police ask from different ones). */
+  private readonly nearCache = new Map<string, readonly Collider[]>();
   private readonly sun: THREE.DirectionalLight;
   private readonly sunDir = sunDirection();
   private readonly skyLight: THREE.HemisphereLight;
@@ -481,7 +484,8 @@ export class CityWorld {
   collidersNear(x: number, z: number): readonly Collider[] {
     const { bi, bj } = blockOf(x, z);
     const key = `${bi},${bj}`;
-    if (key === this.nearKey) return this.near;
+    const cached = this.nearCache.get(key);
+    if (cached) return cached;
     const near: Collider[] = [];
     for (let di = -1; di <= 1; di += 1) {
       for (let dj = -1; dj <= 1; dj += 1) {
@@ -489,8 +493,9 @@ export class CityWorld {
         for (const c of block.colliders) near.push(c);
       }
     }
-    this.nearKey = key;
-    this.near = near;
+    // Building a block above clears the cache, so this is stored last.
+    if (this.nearCache.size >= NEAR_CACHE_SIZE) this.nearCache.clear();
+    this.nearCache.set(key, near);
     return near;
   }
 
@@ -516,7 +521,7 @@ export class CityWorld {
 
     const at = block.colliders.indexOf(item.collider);
     if (at >= 0) block.colliders.splice(at, 1);
-    this.nearKey = "";
+    this.nearCache.clear();
     item.fallen = true;
 
     // Fall direction d; if the car was standing still, fall away from the block centre.
@@ -701,7 +706,7 @@ export class CityWorld {
     }
     this.blocks.delete(key);
     // Forget the cached nearby list if it used this block.
-    this.nearKey = "";
+    this.nearCache.clear();
   }
 
   /** The repeating street pattern: sidewalks, centre dashes and zebra crossings. */
