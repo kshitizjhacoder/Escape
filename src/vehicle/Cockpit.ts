@@ -12,7 +12,7 @@ import {
   SPEEDO_FACE,
   TACH_FACE,
 } from "./DashTextures";
-import { MapScreen } from "./MapScreen";
+import { type MapPolice, MapScreen } from "./MapScreen";
 import { applyMirrorSpan, MIRROR_SPANS, type MirrorSpan } from "./Mirrors";
 
 /**
@@ -372,9 +372,19 @@ export class Cockpit {
     });
   }
 
-  /** Move the centre-screen map with the car (world metres, physics heading). Call once per frame. */
-  setMapPosition(x: number, z: number, heading: number, now: number): void {
-    this.map.update(x, z, heading, now);
+  /**
+   * Move the centre-screen map with the car (world metres, physics heading) and show the police
+   * on it. Call once per frame.
+   */
+  setMapPosition(
+    x: number,
+    z: number,
+    heading: number,
+    now: number,
+    police: readonly MapPolice[] = [],
+    traffic: readonly { x: number; z: number }[] = [],
+  ): void {
+    this.map.update(x, z, heading, now, police, traffic);
   }
 
   /**

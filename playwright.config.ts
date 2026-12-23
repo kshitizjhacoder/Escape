@@ -13,6 +13,15 @@ export default defineConfig({
     baseURL: `http://127.0.0.1:${PORT}/`,
     trace: "retain-on-failure",
     screenshot: "only-on-failure",
+    // Police and civilian traffic off by default, so nothing hits the car while other features
+    // are tested. The police, chase and traffic specs switch on what they need.
+    storageState: {
+      cookies: [],
+      origins: [{ origin: `http://127.0.0.1:${PORT}`, localStorage: [
+        { name: "escape.police", value: "off" },
+        { name: "escape.traffic", value: "off" },
+      ] }],
+    },
   },
   projects: [
     {

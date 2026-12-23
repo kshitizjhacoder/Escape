@@ -14,13 +14,15 @@ import {
   ROAD_HALF_WIDTH,
   SIDEWALK,
 } from "./CityLayout";
+import { borderColliders, CityBorder } from "./CityBorder";
+import { blockInCity, streetAlongX, streetAlongZ } from "./CityLimits";
 import { facadeTexture } from "./FacadeTextures";
 import { type Facade, GeometryBuilder, SURFACES, type Surface, type VertexRanges } from "./GeometryBuilder";
 import {
   GRASS_TILE,
+  cityGroundAt,
+  cityHeightAt,
   type Ground,
-  groundAt,
-  heightAt,
   isGreen,
   PARK_PATH_HALF,
   VERGE_END,
@@ -319,25 +321,61 @@ interface LoadedBlock {
 }
 
 /**
- * The city: an endless street grid with sidewalks, markings, trees and lamps, and blocks of
+ * The city: a street grid with sidewalks, markings, trees and lamps, and blocks of
  * buildings built around the car as it drives.
  *
  * - Streets, sidewalks and markings are the same in every block. They are built
- *   once (about 1 km square) and moved with the car in whole blocks, so they never end.
+ *   once (about 1 km square) and moved with the car in whole blocks. Near the edge of the city
+ *   (see CityLimits) the parts that would lie outside it are left out.
  * - Buildings, street trees and lamps differ in every block. Blocks within `blockRadius` of the car are built (nearest
  *   first, a few per frame), and blocks that fall behind are removed. A block is the same every
  *   time it is built, because its layout comes from the city seed and its position.
+ * - Around it all runs the ring road, and outside that the border (see CityBorder).
  */
+/** One kind of repeated street part, with every place it has in the full pattern. */
+interface StreetPart {
+  readonly mesh: THREE.InstancedMesh;
+  /** The full pattern's matrices, 16 numbers for each place. */
+  readonly all: Float32Array;
+  /** Which street or block of the pattern each place belongs to. */
+  readonly owners: readonly StreetOwner[];
+}
+
+/** A block, or the stretch of street along Z or X beside a block, as offsets from the pattern's middle. */
+interface StreetOwner {
+  readonly kind: "block" | "alongZ" | "alongX";
+  /** The block, or for a street: the street's number and the block beside it. */
+  readonly bi: number;
+  readonly bj: number;
+}
+
+/** True if this part of the pattern is in the city when the pattern's middle is at block (oi, oj). */
+function ownerInCity(owner: StreetOwner, oi: number, oj: number): boolean {
+  const bi = owner.bi + oi;
+  const bj = owner.bj + oj;
+  if (owner.kind === "block") return blockInCity(bi, bj);
+  // A stretch of street exists if its line does and it lies between the ring road's two sides.
+  return owner.kind === "alongZ" ? streetAlongZ(bi) && blockInCity(0, bj) : streetAlongX(bj) && blockInCity(bi, 0);
+}
+
+/** How many blocks' surroundings `collidersNear` remembers. */
+const NEAR_CACHE_SIZE = 8;
+
 export class CityWorld {
   private readonly ground: THREE.Mesh;
   private readonly streets = new THREE.Group();
+  private readonly streetParts: StreetPart[] = [];
+  /** The block the street pattern stands at, and whether any of it is left out there. */
+  private streetsAt: { oi: number; oj: number } = { oi: 0, oj: 0 };
+  private streetsCut = false;
+  private readonly border: CityBorder;
   private readonly blockRoot = new THREE.Group();
   private readonly blocks = new Map<string, LoadedBlock>();
   private readonly materials: Record<Surface, THREE.Material>;
   private centre: { bi: number; bj: number } | null = null;
   private pending = 0;
-  private nearKey = "";
-  private near: Collider[] = [];
+  /** Solid things around recently asked blocks (the player and the police ask from different ones). */
+  private readonly nearCache = new Map<string, readonly Collider[]>();
   private readonly sun: THREE.DirectionalLight;
   private readonly sunDir = sunDirection();
   private readonly skyLight: THREE.HemisphereLight;
@@ -377,7 +415,8 @@ export class CityWorld {
     };
 
     this.buildStreets();
-    scene.add(this.streets, this.blockRoot);
+    this.border = new CityBorder(this.materials);
+    scene.add(this.streets, this.blockRoot, this.border.group);
 
     // Warm sun from the sun's place in the sky, with a shadow camera that follows the car (`update`).
     this.sun = new THREE.DirectionalLight(DAY.sunColor, DAY.sun);
@@ -418,6 +457,7 @@ export class CityWorld {
     this.skyLight.intensity = look.sky_light;
     (this.materials.glow as THREE.MeshLambertMaterial).emissiveIntensity = look.glow;
     this.skyDome.setNight(night);
+    this.border.setNight(night);
   }
 
   /**
@@ -443,14 +483,14 @@ export class CityWorld {
     this.sun.updateMatrixWorld();
   }
 
-  /** What the ground is at (x, z) in this city: asphalt, sidewalk (paving) or grass. Cheap; see `groundAt`. */
+  /** What the ground is at (x, z) in this city: asphalt, sidewalk (paving) or grass. Cheap; see `cityGroundAt`. */
   groundAt(x: number, z: number): Ground {
-    return groundAt(this.seed, x, z);
+    return cityGroundAt(this.seed, x, z);
   }
 
-  /** Height of the drivable surface at (x, z): road 0, sidewalk CURB_HEIGHT, lawns lower. See `heightAt`. */
+  /** Height of the drivable surface at (x, z): road 0, sidewalk CURB_HEIGHT, lawns lower. See `cityHeightAt`. */
   heightAt(x: number, z: number): number {
-    return heightAt(this.seed, x, z);
+    return cityHeightAt(this.seed, x, z);
   }
 
   /** Number of blocks of buildings currently built. */
@@ -475,22 +515,25 @@ export class CityWorld {
 
   /**
    * Everything solid in the 3 × 3 blocks around a point: building walls, pillars, tanks, street
-   * trees and lamps. Cached until the point moves into another block, so it is cheap to call
+   * trees and lamps, and the border wall at the edge of the city. Cached until the point moves into another block, so it is cheap to call
    * every physics step. Blocks not built yet are built on the spot.
    */
   collidersNear(x: number, z: number): readonly Collider[] {
     const { bi, bj } = blockOf(x, z);
     const key = `${bi},${bj}`;
-    if (key === this.nearKey) return this.near;
-    const near: Collider[] = [];
+    const cached = this.nearCache.get(key);
+    if (cached) return cached;
+    const near: Collider[] = borderColliders(bi, bj);
     for (let di = -1; di <= 1; di += 1) {
       for (let dj = -1; dj <= 1; dj += 1) {
+        if (!blockInCity(bi + di, bj + dj)) continue;
         const block = this.blocks.get(`${bi + di},${bj + dj}`) ?? this.load(bi + di, bj + dj);
         for (const c of block.colliders) near.push(c);
       }
     }
-    this.nearKey = key;
-    this.near = near;
+    // Building a block above clears the cache, so this is stored last.
+    if (this.nearCache.size >= NEAR_CACHE_SIZE) this.nearCache.clear();
+    this.nearCache.set(key, near);
     return near;
   }
 
@@ -516,7 +559,7 @@ export class CityWorld {
 
     const at = block.colliders.indexOf(item.collider);
     if (at >= 0) block.colliders.splice(at, 1);
-    this.nearKey = "";
+    this.nearCache.clear();
     item.fallen = true;
 
     // Fall direction d; if the car was standing still, fall away from the block centre.
@@ -601,7 +644,8 @@ export class CityWorld {
   update(carX: number, carZ: number): void {
     this.ground.position.set(carX, 0, carZ);
     this.placeSun(carX, carZ);
-    this.streets.position.set(snapToBlock(carX), 0, snapToBlock(carZ));
+    this.placeStreets(snapToBlock(carX), snapToBlock(carZ));
+    this.border.update(carX, carZ);
 
     const { bi, bj } = blockOf(carX, carZ);
     const first = this.centre === null;
@@ -621,6 +665,7 @@ export class CityWorld {
     const missing: [number, number, number][] = [];
     for (let di = -radius; di <= radius; di += 1) {
       for (let dj = -radius; dj <= radius; dj += 1) {
+        if (!blockInCity(bi + di, bj + dj)) continue;
         if (!this.blocks.has(`${bi + di},${bj + dj}`)) missing.push([bi + di, bj + dj, di * di + dj * dj]);
       }
     }
@@ -701,16 +746,50 @@ export class CityWorld {
     }
     this.blocks.delete(key);
     // Forget the cached nearby list if it used this block.
-    this.nearKey = "";
+    this.nearCache.clear();
+  }
+
+  /**
+   * Put the street pattern's middle at (x, z), whole blocks, and leave out everything in it that
+   * would lie outside the city. Inside the city the whole pattern is used and only moves.
+   */
+  private placeStreets(x: number, z: number): void {
+    this.streets.position.set(x, 0, z);
+    const oi = Math.round(x / BLOCK);
+    const oj = Math.round(z / BLOCK);
+    if (oi === this.streetsAt.oi && oj === this.streetsAt.oj) return;
+    this.streetsAt = { oi, oj };
+    this.cutStreets();
+  }
+
+  private cutStreets(): void {
+    const { oi, oj } = this.streetsAt;
+    const n = Math.round(w.streetHalfExtent / BLOCK);
+    const cut = !blockInCity(oi - n - 1, oj - n - 1) || !blockInCity(oi + n + 1, oj + n + 1);
+    // Whole before and whole now: nothing to change.
+    if (!cut && !this.streetsCut) return;
+    this.streetsCut = cut;
+    for (const { mesh, all, owners } of this.streetParts) {
+      const shown = mesh.instanceMatrix.array as Float32Array;
+      let count = 0;
+      owners.forEach((owner, i) => {
+        if (!ownerInCity(owner, oi, oj)) return;
+        shown.set(all.subarray(i * 16, i * 16 + 16), count * 16);
+        count += 1;
+      });
+      mesh.count = count;
+      mesh.instanceMatrix.needsUpdate = true;
+    }
   }
 
   /** The repeating street pattern: sidewalks, centre dashes and zebra crossings. */
   private buildStreets(): void {
     const n = Math.round(w.streetHalfExtent / BLOCK);
-    const blocks: { x: number; z: number }[] = [];
+    const blocks: { x: number; z: number; bi: number; bj: number }[] = [];
     for (let k = -n; k < n; k += 1) {
-      for (let l = -n; l <= n; l += 1) blocks.push(blockCentre(k, l));
+      for (let l = -n; l <= n; l += 1) blocks.push({ ...blockCentre(k, l), bi: k, bj: l });
     }
+    const owners: Record<"sidewalks" | "dashes" | "zebras", StreetOwner[]> = { sidewalks: [], dashes: [], zebras: [] };
 
     const matrix = new THREE.Matrix4();
     const position = new THREE.Vector3();
@@ -738,6 +817,8 @@ export class CityWorld {
       for (const side of [-1, 1]) {
         place(sidewalks, s++, c.x + side * (LOT_HALF + SIDEWALK / 2), 0, c.z, 0, long);
         place(sidewalks, s++, c.x, 0, c.z + side * (LOT_HALF + SIDEWALK / 2), 0, short);
+        const owner = { kind: "block", bi: c.bi, bj: c.bj } as const;
+        owners.sidewalks.push(owner, owner);
       }
     }
 
@@ -763,9 +844,13 @@ export class CityWorld {
     for (const c of blocks) {
       const streetX = c.x - BLOCK / 2;
       const streetZ = c.z - BLOCK / 2;
+      // The street west of block (bi, bj) is number bi along Z; the one on its -Z side is number bj - 1 along X.
+      const alongZ = { kind: "alongZ", bi: c.bi, bj: c.bj } as const;
+      const alongX = { kind: "alongX", bi: c.bi, bj: c.bj - 1 } as const;
       for (const t of dashOffsets) {
         place(dashes, d++, streetX, 0.02, c.z + t);
         place(dashes, d++, c.x + t, 0.02, streetZ, Math.PI / 2);
+        owners.dashes.push(alongZ, alongX);
       }
     }
 
@@ -779,9 +864,13 @@ export class CityWorld {
       const jx = c.x - BLOCK / 2;
       const jz = c.z - BLOCK / 2;
       for (const arm of [-1, 1]) {
+        // Each arm belongs to the stretch of street it crosses, so a junction at the edge has no arm into nothing.
+        const alongZ = { kind: "alongZ", bi: c.bi, bj: c.bj - (arm < 0 ? 1 : 0) } as const;
+        const alongX = { kind: "alongX", bi: c.bi - (arm < 0 ? 1 : 0), bj: c.bj - 1 } as const;
         for (const t of stripeOffsets) {
           place(zebras, z++, jx + t, 0.02, jz + arm * ZEBRA_OFFSET);
           place(zebras, z++, jx + arm * ZEBRA_OFFSET, 0.02, jz + t, Math.PI / 2);
+          owners.zebras.push(alongZ, alongX);
         }
       }
     }
@@ -792,5 +881,13 @@ export class CityWorld {
       mesh.computeBoundingSphere();
     }
     this.streets.add(sidewalks, dashes, zebras);
+    for (const [mesh, list] of [
+      [sidewalks, owners.sidewalks],
+      [dashes, owners.dashes],
+      [zebras, owners.zebras],
+    ] as const) {
+      this.streetParts.push({ mesh, all: Float32Array.from(mesh.instanceMatrix.array), owners: list });
+    }
+    this.cutStreets();
   }
 }

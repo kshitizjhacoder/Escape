@@ -60,6 +60,37 @@ export interface DebugSnapshot {
   readonly cityBlocks: number;
   /** Physics steps in which the car touched a building, tree or lamp. */
   readonly hits: number;
+  /** The police cars chasing the player (empty before the chase starts). */
+  readonly police: readonly {
+    readonly x: number;
+    readonly z: number;
+    readonly speed: number;
+    readonly role: string;
+    readonly mode: string;
+    readonly health: number;
+  }[];
+  /** Times a police car has rammed the player, and sirens sounding now. */
+  readonly rams: number;
+  readonly sirens: number;
+  /** Chase level, phase, cool-down seconds left, cars in this (or the next) chase, and whether they have lost the player. */
+  readonly level: number;
+  readonly chasePhase: "free" | "chase" | "cooldown" | "escaped" | "busted";
+  readonly cooldownLeft: number;
+  readonly policeCount: number;
+  readonly searching: boolean;
+  /** Police markers drawn on the third-person minimap. */
+  readonly minimapPolice: number;
+  /** Civilian cars around the player, and how often the player has hit one. */
+  readonly traffic: readonly {
+    readonly x: number;
+    readonly z: number;
+    readonly speed: number;
+    readonly design: number;
+    readonly crashed: boolean;
+  }[];
+  readonly trafficHits: number;
+  /** Metres to the city border wall. */
+  readonly borderDistance: number;
   /** Engine state ("off", "cranking" or "running") and fuel left (0 to 1). */
   readonly ignition: "off" | "cranking" | "running";
   readonly fuel: number;
@@ -70,14 +101,22 @@ export interface DebugSnapshot {
   readonly triangles: number;
 }
 
+/** Shortcuts for tests: place the car (stopped), set fuel (0 to 1), health (0 to 100) or the level. */
+export interface DebugActions {
+  placeCar(x: number, z: number, heading?: number): void;
+  setFuel(fraction: number): void;
+  setHealth(value: number): void;
+  setLevel(level: number): void;
+}
+
 declare global {
   interface Window {
-    __ESCAPE_DEBUG__?: { snapshot: () => DebugSnapshot };
+    __ESCAPE_DEBUG__?: { snapshot: () => DebugSnapshot } & DebugActions;
   }
 }
 
-export function exposeDebugSnapshot(read: () => DebugSnapshot): void {
+export function exposeDebugSnapshot(read: () => DebugSnapshot, actions: DebugActions): void {
   if (import.meta.env.DEV) {
-    window.__ESCAPE_DEBUG__ = { snapshot: read };
+    window.__ESCAPE_DEBUG__ = { snapshot: read, ...actions };
   }
 }
